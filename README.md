@@ -2,6 +2,8 @@
 
 Code for PDF417 barcodes used on AAMVA driver license and identification cards. It writes a payload to a PNG, reads that PNG back, and splits the payload into its header and data elements.
 
+`aamva_pdf417/library.py` is the function list. Creating a barcode from text and verifying it are implemented. Reading structured data, extracting a barcode from a larger picture, and inserting a barcode into an image are placeholders. `exercise_functions` runs every step on five images and records which calls are still placeholders.
+
 The checked-in sample string round-trips through the barcode. Its header counts disagree with the bytes that follow, and the parser reports that mismatch while leaving the string unchanged. Read `AGENTS.md` before changing this repo.
 
 ## Setup

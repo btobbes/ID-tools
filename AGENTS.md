@@ -2,12 +2,13 @@
 
 This file is for an agent editing ID-tools. Read it before changing code.
 
-The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The current code is the whole product. Do not add unrelated ID features.
+The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create and verify are implemented. Read, extract, and insert raise `LibraryPlaceholder`. Fill a placeholder in by replacing that raise and updating `tests/test_library.py`. Do not add unrelated ID features.
 
-A matching round trip means the PNG still holds the same string. Genuineness of a card, laminate, skew, and camera photos are outside this code. The 2026 card design standard describes an ECDSA signature stored in a SIG element. There is no code here to create or check one. Leave it that way unless the task is explicitly about that signature, and even then do not invent a private key or a fake jurisdiction signature.
+A matching round trip means the PNG still holds the same string. It says nothing about whether a physical card is genuine. The 2026 card design standard describes an ECDSA signature stored in a SIG element. There is no code here to create or check one. Leave it that way unless the task is explicitly about that signature, and even then do not invent a private key or a fake jurisdiction signature.
 
 ## Layout
 
+- `aamva_pdf417/library.py` is the processing-step list. Create and verify call into `barcode.py`. Read, extract, and insert are placeholders. `exercise_functions` runs every step on five images.
 - `aamva_pdf417/barcode.py` encodes and decodes PNGs.
 - `aamva_pdf417/aamva.py` parses and builds payload strings.
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
@@ -17,7 +18,7 @@ A matching round trip means the PNG still holds the same string. Genuineness of 
 - `requirements.txt` pins the versions the tests ran against.
 - `README.md` is the short human overview.
 
-Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` loads OpenCV through `pdf417decoder`. The package `__init__` does not import either module.
+Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder`. The package `__init__` does not import those modules.
 
 ## Setup and commands
 
@@ -42,6 +43,22 @@ python -m aamva_pdf417 inspect --input payload.txt --strict
 `inspect` exits 0 even when it prints warnings. `--strict` exits 1 if `warnings` is non-empty. The built-in sample always warns, so `inspect --strict` fails on that sample on purpose.
 
 Generated PNGs and `.venv/` are gitignored.
+
+## Library steps
+
+These names are the library surface. Keep them stable.
+
+`create_barcode_from_text(data, output_path) -> Path` is implemented. It calls `generate_barcode` with the same defaults.
+
+`verify_barcode_image(image_path, original_data, regenerate=True) -> bool` is implemented. It calls `verify_barcode`.
+
+`read_barcode_data(image_path)` is a placeholder. `decode_barcode` already returns the raw symbol string. This function is the structured read (decode, then `parse_payload`) and it must stay a placeholder until that work is actually done. Do not make it a silent alias of `decode_barcode`.
+
+`extract_barcode_image(picture_path, output_path) -> Path` is a placeholder. It will crop the PDF417 symbol out of a larger picture. It does not search the picture yet.
+
+`insert_barcode_into_image(base_image, barcode_image, output_path, box=None) -> Path` is a placeholder. `box` is `(left, top, right, bottom)` in pixels on the base image. No placement is chosen yet.
+
+`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create and verify use `payload` and write `image-<n>-barcode.png` under `output_dir`. The five paths are the pictures passed to read, extract, and insert. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run. A placeholder that starts working must change `tests/test_library.py`, which currently expects read, extract, and insert to report `placeholder`.
 
 ## Barcode API
 
@@ -137,6 +154,6 @@ The scan runs only when no designator produced a subfile. An in-range designator
 
 ## When you change something
 
-Run `pytest` from the repo root before you stop. Barcode tests call the real encoder and decoder. Parser tests do not.
+Run `pytest` from the repo root before you stop. Barcode tests and `exercise_functions` call the real encoder and decoder. Parser tests do not. `tests/test_library.py` expects read, extract, and insert to raise `LibraryPlaceholder`. Update that test in the same change that fills one of them in.
 
 If you change a warning string, update `tests/test_aamva.py` and the list in this file together. If you change encode defaults, the barcode tests have to pass with the new values. If a library upgrade changes decoded text, pin the old version back or show the byte difference. Do not loosen an equality check to hide it.
