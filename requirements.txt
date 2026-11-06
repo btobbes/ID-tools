@@ -1,0 +1,6 @@
+pdf417gen==0.8.1
+pdf417decoder==1.0.8
+pillow==13.0.0
+numpy==2.5.4
+opencv-python==5.0.0.93
+pytest==9.2.0

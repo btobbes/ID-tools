@@ -1,0 +1,150 @@
+"""Command line for the AAMVA PDF417 tools.
+
+Run these from the repository root:
+
+    python -m aamva_pdf417 roundtrip
+    python -m aamva_pdf417 inspect
+    python -m aamva_pdf417 generate --sample --output sample.png
+    python -m aamva_pdf417 decode sample.png
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tempfile
+from pathlib import Path
+
+from aamva_pdf417.aamva import AamvaError, format_record, parse_payload
+from aamva_pdf417.barcode import (
+    DecodeError,
+    EncodeError,
+    decode_barcode,
+    generate_barcode,
+    verify_barcode,
+)
+from aamva_pdf417.sample_data import SAMPLE_PAYLOAD
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="aamva_pdf417",
+        description=(
+            "Generate, decode, and inspect PDF417 payloads for AAMVA DL/ID barcodes."
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    roundtrip = subparsers.add_parser(
+        "roundtrip",
+        help="encode the checked-in sample and decode it back",
+    )
+    roundtrip.add_argument(
+        "--output",
+        type=Path,
+        help="keep the PNG at this path",
+    )
+
+    generate = subparsers.add_parser("generate", help="encode a payload to a PNG")
+    generate.add_argument("--output", required=True, type=Path)
+    source = generate.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--sample",
+        action="store_true",
+        help="encode the checked-in sample payload",
+    )
+    source.add_argument("--input", type=Path, help="read a payload file as ISO-8859-1")
+    source.add_argument("--text", help="encode this text")
+
+    decode = subparsers.add_parser("decode", help="decode a PDF417 PNG")
+    decode.add_argument("image", type=Path)
+    decode.add_argument(
+        "--raw",
+        action="store_true",
+        help="write ISO-8859-1 bytes to stdout. Default output is a Python repr",
+    )
+
+    inspect = subparsers.add_parser(
+        "inspect",
+        help="parse a payload and print the header, warnings, and elements",
+    )
+    inspect.add_argument(
+        "--sample",
+        action="store_true",
+        help="inspect the checked-in sample (this is the default)",
+    )
+    inspect.add_argument("--input", type=Path, help="read a payload file as ISO-8859-1")
+    inspect.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit 1 when the parser reports any warning",
+    )
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "roundtrip":
+            return _roundtrip(args.output)
+        if args.command == "generate":
+            return _generate(args.output, args.sample, args.input, args.text)
+        if args.command == "decode":
+            return _decode(args.image, args.raw)
+        if args.command == "inspect":
+            return _inspect(args.sample, args.input, args.strict)
+    except (EncodeError, DecodeError, AamvaError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    raise RuntimeError(f"unknown command {args.command}")
+
+
+def _roundtrip(output: Path | None) -> int:
+    if output is not None:
+        matched = verify_barcode(output, SAMPLE_PAYLOAD)
+    else:
+        with tempfile.TemporaryDirectory() as temporary:
+            matched = verify_barcode(Path(temporary) / "roundtrip.png", SAMPLE_PAYLOAD)
+    if matched:
+        print("round trip matched the original payload")
+        return 0
+    print("round trip did not match the original payload", file=sys.stderr)
+    return 1
+
+
+def _generate(output: Path, sample: bool, input_path: Path | None, text: str | None) -> int:
+    if sample:
+        payload = SAMPLE_PAYLOAD
+    elif input_path is not None:
+        payload = input_path.read_bytes().decode("iso-8859-1")
+    else:
+        payload = text if text is not None else ""
+    print(generate_barcode(payload, output))
+    return 0
+
+
+def _decode(image: Path, raw: bool) -> int:
+    text = decode_barcode(image)
+    if raw:
+        sys.stdout.buffer.write(text.encode("iso-8859-1"))
+        return 0
+    print(repr(text))
+    return 0
+
+
+def _inspect(sample: bool, input_path: Path | None, strict: bool) -> int:
+    if sample and input_path is not None:
+        raise AamvaError("pass only one of --sample and --input")
+    if input_path is not None:
+        payload = input_path.read_bytes().decode("iso-8859-1")
+        source = str(input_path)
+    else:
+        payload = SAMPLE_PAYLOAD
+        source = "sample"
+    record = parse_payload(payload)
+    print(f"source: {source}")
+    print(format_record(record), end="")
+    if strict and record.warnings:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
