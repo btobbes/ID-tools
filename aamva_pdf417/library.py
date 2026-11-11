@@ -1,18 +1,7 @@
 """Processing steps for PDF417 AAMVA barcodes.
 
-``create_barcode_from_text`` and ``verify_barcode_image`` are implemented.
-They call ``generate_barcode`` and ``verify_barcode``.
-
-These three raise ``LibraryPlaceholder`` until they are filled in:
-
-- ``read_barcode_data``
-- ``extract_barcode_image``
-- ``insert_barcode_into_image``
-
-``exercise_functions`` calls every step on five images and records which
-calls are still placeholders. ``decode_barcode`` already returns the raw
-symbol text. ``read_barcode_data`` is the later structured read, so it
-stays blank on purpose.
+Create, decode, verify, and read structured data from PDF417 barcode images.
+The extraction and insertion helpers remain placeholders.
 """
 
 from __future__ import annotations
@@ -21,12 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from aamva_pdf417.aamva import AamvaRecord, parse_payload
 from aamva_pdf417.barcode import (
     DEFAULT_COLUMNS,
     DEFAULT_PADDING,
     DEFAULT_RATIO,
     DEFAULT_SCALE,
     DEFAULT_SECURITY_LEVEL,
+    decode_barcode,
     generate_barcode,
     verify_barcode,
 )
@@ -71,7 +62,7 @@ def create_barcode_from_text(
     ratio: int = DEFAULT_RATIO,
     padding: int = DEFAULT_PADDING,
 ) -> Path:
-    """Write PDF417 PNG for ``data``. Implemented."""
+    """Write a PDF417 PNG for ``data`` and return its path."""
     return generate_barcode(
         data,
         output_path,
@@ -89,7 +80,7 @@ def verify_barcode_image(
     *,
     regenerate: bool = True,
 ) -> bool:
-    """Compare a barcode image with ``original_data``. Implemented.
+    """Compare a barcode image with ``original_data``.
 
     Same behavior as ``verify_barcode``, including the default that
     deletes the file and writes a new barcode before decoding.
@@ -97,15 +88,14 @@ def verify_barcode_image(
     return verify_barcode(image_path, original_data, regenerate=regenerate)
 
 
-def read_barcode_data(image_path: str | Path) -> object:
-    """Return structured AAMVA data read from a barcode image.
+def read_barcode_data(image_path: str | Path) -> AamvaRecord:
+    """Decode an image and parse its contents as structured AAMVA data.
 
-    Placeholder. The raw symbol string already comes from
-    ``decode_barcode``. This function is reserved for the structured
-    read and does not decode yet.
+    The returned record includes the header, subfiles, parsed elements,
+    and any parser warnings. ``DecodeError`` is raised if no PDF417 symbol
+    can be read; ``AamvaError`` is raised if its text is not an AAMVA payload.
     """
-    del image_path
-    raise LibraryPlaceholder("read_barcode_data is a placeholder")
+    return parse_payload(decode_barcode(image_path))
 
 
 def extract_barcode_image(picture_path: str | Path, output_path: str | Path) -> Path:
@@ -139,18 +129,13 @@ def exercise_functions(
     *,
     payload: str = SAMPLE_PAYLOAD,
 ) -> tuple[ExerciseStep, ...]:
-    """Try each library step on five images.
+    """Create, verify, and read barcodes, then try the remaining steps.
 
     ``images`` must contain five paths. For each path the calls are
     ``create_barcode_from_text``, ``verify_barcode_image``,
     ``read_barcode_data``, ``extract_barcode_image``, and
-    ``insert_barcode_into_image``, in that order.
-
-    Create and verify use ``payload`` (the checked-in sample, unless
-    the caller passes another string) and write ``image-<n>-barcode.png``
-    under ``output_dir``. The five paths are the pictures passed to
-    read, extract, and insert. A placeholder is recorded and the
-    remaining steps for that image still run.
+    ``insert_barcode_into_image``, in that order. The read step decodes the
+    barcode just generated; extract and insert still receive the picture path.
     """
     pictures = tuple(Path(image) for image in images)
     if len(pictures) != EXERCISE_IMAGE_COUNT:
@@ -179,7 +164,7 @@ def exercise_functions(
             ),
             (
                 "read_barcode_data",
-                lambda image=picture: read_barcode_data(image),
+                lambda path=barcode_path: read_barcode_data(path),
             ),
             (
                 "extract_barcode_image",
