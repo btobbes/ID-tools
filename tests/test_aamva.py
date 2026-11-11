@@ -101,6 +101,34 @@ def test_build_payload_round_trips_through_the_parser():
     assert record.designators[0].offset == 31
     assert record.designators[0].length == len(payload) - 31
     assert payload.endswith("\r")
+    again = build_payload(
+        iin=record.header.iin,
+        aamva_version=record.header.aamva_version,
+        jurisdiction_version=record.header.jurisdiction_version,
+        elements=record.elements,
+        subfile_type=record.subfiles[0].subfile_type,
+    )
+    assert again == payload
+
+
+def test_parsed_padding_is_part_of_the_value():
+    elements = (("DCS", "SAMPLE" + (" " * 6)), ("DAC", "TEST"))
+    payload = build_payload(
+        iin="636001",
+        aamva_version=8,
+        jurisdiction_version=0,
+        elements=elements,
+    )
+    record = parse_payload(payload)
+    assert record.elements == elements
+    again = build_payload(
+        iin=record.header.iin,
+        aamva_version=record.header.aamva_version,
+        jurisdiction_version=record.header.jurisdiction_version,
+        elements=record.elements,
+        subfile_type=record.subfiles[0].subfile_type,
+    )
+    assert again == payload
 
 
 def test_builder_rejects_bad_inputs():

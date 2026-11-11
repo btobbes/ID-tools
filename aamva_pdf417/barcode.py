@@ -80,7 +80,13 @@ def generate_barcode(
 
 
 def decode_barcode(image_path: str | Path) -> str:
-    """Return the text of the first PDF417 symbol in the image."""
+    """Return the text of the first PDF417 symbol in the image.
+
+    Pass the whole picture. A tight crop can drop a symbol the full
+    picture still holds. ``DecodeError`` means this decoder found no
+    symbol. Scaling a blurred picture does not create bars that were
+    not separated in the file.
+    """
     path = Path(image_path)
     if not path.is_file():
         raise DecodeError(f"image not found: {path}")
