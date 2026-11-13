@@ -1,5 +1,7 @@
 import pytest
 
+from aamva_pdf417.aamva import build_payload
+from aamva_pdf417.barcode import DecodeError
 from aamva_pdf417.library import (
     EXERCISE_IMAGE_COUNT,
     LIBRARY_STEPS,
@@ -20,11 +22,28 @@ def test_create_and_verify_use_the_existing_barcode_code(tmp_path):
     assert verify_barcode_image(path, "OTHER", regenerate=False) is False
 
 
+def test_read_barcode_data_returns_the_elements(tmp_path):
+    payload = build_payload(
+        iin="636000",
+        aamva_version=10,
+        jurisdiction_version=0,
+        elements=(("DAQ", "T1"), ("DCS", "SAMPLE")),
+    )
+    path = tmp_path / "built.png"
+    create_barcode_from_text(payload, path)
+    record = read_barcode_data(path)
+    assert record.elements == (("DAQ", "T1"), ("DCS", "SAMPLE"))
+    assert record.header.iin == "636000"
+
+
+def test_read_of_a_missing_file_is_a_decode_error(tmp_path):
+    with pytest.raises(DecodeError):
+        read_barcode_data(tmp_path / "missing.png")
+
+
 def test_unimplemented_steps_are_placeholders(tmp_path):
     picture = tmp_path / "picture.png"
     barcode = tmp_path / "barcode.png"
-    with pytest.raises(LibraryPlaceholder, match="read_barcode_data is a placeholder"):
-        read_barcode_data(picture)
     with pytest.raises(LibraryPlaceholder, match="extract_barcode_image is a placeholder"):
         extract_barcode_image(picture, tmp_path / "crop.png")
     with pytest.raises(LibraryPlaceholder, match="insert_barcode_into_image is a placeholder"):
@@ -38,7 +57,13 @@ def test_exercise_requires_five_images(tmp_path):
 
 def test_exercise_tries_each_step_on_five_images(tmp_path):
     images = [tmp_path / f"picture-{index}.png" for index in range(EXERCISE_IMAGE_COUNT)]
-    steps = exercise_functions(images, tmp_path / "out", payload="HELLO")
+    payload = build_payload(
+        iin="636000",
+        aamva_version=10,
+        jurisdiction_version=0,
+        elements=(("DAQ", "T1"), ("DCS", "SAMPLE")),
+    )
+    steps = exercise_functions(images, tmp_path / "out", payload=payload)
     assert len(steps) == EXERCISE_IMAGE_COUNT * len(LIBRARY_STEPS)
     assert [step.function for step in steps[: len(LIBRARY_STEPS)]] == list(LIBRARY_STEPS)
 
@@ -48,7 +73,7 @@ def test_exercise_tries_each_step_on_five_images(tmp_path):
 
     assert status_by_function["create_barcode_from_text"] == {"ok"}
     assert status_by_function["verify_barcode_image"] == {"ok"}
-    assert status_by_function["read_barcode_data"] == {"placeholder"}
+    assert status_by_function["read_barcode_data"] == {"ok"}
     assert status_by_function["extract_barcode_image"] == {"placeholder"}
     assert status_by_function["insert_barcode_into_image"] == {"placeholder"}
     assert len(list((tmp_path / "out").glob("image-*-barcode.png"))) == 5
