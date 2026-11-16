@@ -2,13 +2,13 @@
 
 This file is for an agent editing ID-tools. Read it before changing code.
 
-The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create, verify, and read are implemented. Extract and insert raise `LibraryPlaceholder`. Fill a placeholder in by replacing that raise and updating `tests/test_library.py`. Do not add unrelated ID features.
+The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create, verify, and structured read are implemented. Extraction saves a caller-selected crop; insertion is implemented only for synthetic/demo images. Do not add unrelated ID features.
 
 A matching round trip means the PNG still holds the same string. It says nothing about whether a physical card is genuine. The 2026 card design standard describes an ECDSA signature stored in a SIG element. There is no code here to create or check one. Leave it that way unless the task is explicitly about that signature, and even then do not invent a private key or a fake jurisdiction signature.
 
 ## Layout
 
-- `aamva_pdf417/library.py` is the processing-step list. Create, verify, and read call into `barcode.py`. Extract and insert are placeholders. `exercise_functions` runs every step on five images.
+- `aamva_pdf417/library.py` is the processing-step list. Create, verify, and read call into `barcode.py`. Extraction accepts an explicit crop box. Image insertion is only for synthetic/demo images. `exercise_functions` runs every step on five images.
 - `aamva_pdf417/barcode.py` encodes and decodes PNGs.
 - `aamva_pdf417/aamva.py` parses and builds payload strings.
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
@@ -33,12 +33,19 @@ python -m aamva_pdf417 roundtrip
 python -m aamva_pdf417 inspect
 python -m aamva_pdf417 generate --sample --output sample.png
 python -m aamva_pdf417 decode sample.png
+python -m aamva_pdf417 decode card.png --crop-box 100 100 500 300
 python -m aamva_pdf417 inspect --input payload.txt --strict
 ```
 
 `python -m aamva_pdf417` works from the repo root because that directory is on `sys.path`. `pytest` adds it too, via `pyproject.toml`. There is no editable install.
 
 `decode` prints a Python repr so control characters stay visible. `--raw` writes ISO-8859-1 bytes to stdout.
+
+For a barcode embedded in a larger picture, use `decode --crop-box L T R B` or pass `box=(left, top, right, bottom)` to `decode_barcode` or `read_barcode_data`. Coordinates are pixels from the image's top-left; right and bottom are exclusive. The box must be non-empty and fully inside the image. `extract_barcode_image(..., box=...)` saves the same selected region as a PNG. Without a box the decoder makes best-effort fallback attempts, including overlapping regions, but is not guaranteed to find a barcode. To inspect decoded fields from the CLI, send `decode ... --raw` to a payload file and pass it to `inspect --input`.
+
+When comparing printed and encoded fields, first establish that the front and back are from the same ID. In conversations with multiple images or earlier decode results, associate each result with its exact source; never reuse a successful decode from another image. If the pairing is ambiguous, ask which images correspond. If a crop cannot be decoded, report that rather than substituting data or inferring the barcode contents. Keep extracted values and visually expected values in separate columns, normalize printed dates/sex/height to the exact AAMVA representation, and mark fields that are not visible as unknown. Use `compare_elements(record, expected_elements)` for exact field comparisons; duplicates and missing fields are non-matches. A clean parse or matching visible data does not authenticate a card.
+
+On headless Linux, OpenCV can fail to import when `libGL.so.1` is unavailable. Diagnose the actual import error before changing dependencies. A temporary `opencv-python-headless` install on `PYTHONPATH` worked in the current environment; keep such a workaround isolated and do not change the pinned requirements just to accommodate one runtime.
 
 `inspect` exits 0 even when it prints warnings. `--strict` exits 1 if `warnings` is non-empty. The built-in sample always warns, so `inspect --strict` fails on that sample on purpose.
 
@@ -52,19 +59,19 @@ These names are the library surface. Keep them stable.
 
 `verify_barcode_image(image_path, original_data, regenerate=True) -> bool` is implemented. It calls `verify_barcode`.
 
-`read_barcode_data(image_path) -> AamvaRecord` is implemented. It calls `decode_barcode`, then `parse_payload`. `DecodeError` means no symbol was read. `AamvaError` means the text is not an AAMVA payload. Do not replace this with a call that returns the raw string.
+`read_barcode_data(image_path, *, box=None) -> AamvaRecord` is implemented. It calls `decode_barcode` (optionally on the selected crop), then `parse_payload`. `DecodeError` means no symbol was read. `AamvaError` means the text is not an AAMVA payload. Do not replace this with a call that returns the raw string.
 
-`extract_barcode_image(picture_path, output_path) -> Path` is a placeholder. It will crop the PDF417 symbol out of a larger picture. It does not search the picture yet.
+`extract_barcode_image(picture_path, output_path, *, box=None) -> Path` saves the selected crop as PNG when `box=(left, top, right, bottom)` is supplied. Right and bottom are exclusive pixel coordinates. Omitting `box` raises `LibraryPlaceholder`; automatic localization is not implemented.
 
-`insert_barcode_into_image(base_image, barcode_image, output_path, box=None) -> Path` is a placeholder. `box` is `(left, top, right, bottom)` in pixels on the base image. No placement is chosen yet.
+`insert_barcode_into_image(base_image, barcode_image, output_path, box=None) -> Path` is implemented for synthetic/demo images only. It centers the barcode at native size when no box is supplied, or resizes it to `(left, top, right, bottom)` on the base image. Do not use it to alter real identity documents.
 
-`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create, verify, and read use `payload` and the barcode written under `output_dir`. Extract and insert receive the picture path. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run. A placeholder that starts working must change `tests/test_library.py`, which currently expects extract and insert to report `placeholder`.
+`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create and verify use `payload` and write `image-<n>-barcode.png` under `output_dir`; read parses that generated barcode. Extract and insert receive the picture path. Since the exercise does not supply an extraction box, extract reports `placeholder`. Insertion is exercised only with synthetic/demo backgrounds. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run.
 
 ## Barcode API
 
 `generate_barcode(data, output_path) -> Path` is the original `generate_asset_barcode`.
 
-`decode_barcode(image_path) -> str`
+`decode_barcode(image_path, *, box=None) -> str` returns the first symbol in the image or, when supplied, the selected crop. Without a box it tries the configured decoder and fallback searches in overlapping image regions; this remains best-effort.
 
 `verify_barcode(image_path, original_data, regenerate=True) -> bool` keeps the original name.
 
@@ -80,7 +87,7 @@ Those defaults are the original script. They are not a card layout. When generat
 
 The California card measured here (IIN `636014`) is 13 data columns, error-correction level 5, and a row height of about 1.9 modules, so `ratio=2`. That symbol has 34 rows. Level 5 is 64 error-correction codewords, about 14% of those 442 codewords. This is a measurement of that card, not a published California specification. Record another jurisdiction from its own symbol or from a cited specification. Do not copy the California numbers onto a different issuer.
 
-`decode_barcode` returns the first symbol when an image contains more than one. It tries `pdf417decoder` on the opened file, then that reader again after a white quiet zone is added, then `zxing-cpp` on the picture, on a 2x nearest-neighbor enlargement when the picture is small, and on overlapping crops when the picture is large. The clean PNGs from `render_image` hit the first attempt. Call this function instead of writing another decoder.
+`decode_barcode` returns the first symbol when an image contains more than one. With no crop box, it tries `pdf417decoder` on the opened file, then that reader again after a white quiet zone is added, then `zxing-cpp` on the picture, on a 2x nearest-neighbor enlargement when the picture is small, and on overlapping crops when the picture is large. A caller-supplied crop box limits the reader to that region. The clean PNGs from `render_image` hit the first attempt. Call this function instead of writing another decoder.
 
 A decoded string is the symbol text. It does not mean a physical card is genuine, and it does not mean damaged codewords were reconstructed. Level 4 has 32 error-correction codewords and can repair about 16 misread ones, or 32 whose positions are already known. Level 5 has 64. If the narrow bars are smeared, stop. A chunk can look as sharp as its neighbor and still be one module off, because the data is the bar width and a 1-module bar is only a few pixels. Do not guess the missing text.
 
@@ -93,6 +100,8 @@ If the text does not start with `@`, that byte is part of what the symbol return
 `build_payload(*, iin, aamva_version, jurisdiction_version, elements, subfile_type="DL") -> str`
 
 `format_record(record) -> str`
+
+`compare_elements(record, expected_elements) -> tuple[ElementComparison, ...]` compares caller-normalized expected values with the selected DL/ID element list. It uses exact string equality; it does not normalize printed values, inspect parser warnings, or determine authenticity. A field matches only when the parsed element occurs exactly once and equals the expected value.
 
 `AamvaRecord.elements` is the DL or ID subfile, or the first subfile if neither type is present. `format_record` prints every subfile.
 
@@ -162,6 +171,6 @@ The scan runs only when no designator produced a subfile. An in-range designator
 
 ## When you change something
 
-Run `pytest` from the repo root before you stop. Barcode tests and `exercise_functions` call the real encoder and decoder. Parser tests do not. `tests/test_library.py` expects extract and insert to raise `LibraryPlaceholder`. Update that test in the same change that fills one of them in.
+Run `pytest` from the repo root before you stop. Barcode tests and `exercise_functions` call the real encoder and decoder. Parser tests do not. Structured read is implemented, extraction requires a crop box, and synthetic image insertion is implemented. Keep tests aligned with these behaviors.
 
 If you change a warning string, update `tests/test_aamva.py` and the list in this file together. If you change encode defaults, the barcode tests have to pass with the new values. If a library upgrade changes decoded text, pin the old version back or show the byte difference. Do not loosen an equality check to hide it.

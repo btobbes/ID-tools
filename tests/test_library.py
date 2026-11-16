@@ -3,6 +3,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from aamva_pdf417.aamva import build_payload
 from aamva_pdf417.barcode import DecodeError
+from aamva_pdf417.barcode import decode_barcode, generate_barcode
 from aamva_pdf417.library import (
     EXERCISE_IMAGE_COUNT,
     LIBRARY_STEPS,
@@ -139,7 +140,7 @@ def test_read_of_a_missing_file_is_a_decode_error(tmp_path):
 
 def test_extract_step_is_a_placeholder(tmp_path):
     picture = tmp_path / "picture.png"
-    with pytest.raises(LibraryPlaceholder, match="extract_barcode_image is a placeholder"):
+    with pytest.raises(LibraryPlaceholder, match="requires a crop box"):
         extract_barcode_image(picture, tmp_path / "crop.png")
 
 
@@ -173,6 +174,30 @@ def test_insert_resizes_to_box_and_rejects_out_of_bounds_boxes(tmp_path):
 
     with pytest.raises(ValueError, match="extends beyond"):
         insert_barcode_into_image(base, barcode, output, box=(8, 0, 12, 4))
+
+
+def test_crop_box_extracts_and_reads_a_barcode_from_a_larger_picture(tmp_path):
+    payload = build_payload(
+        iin="636039",
+        aamva_version=2,
+        jurisdiction_version=1,
+        elements=(("DAQ", "CROP123"), ("DAJ", "NH")),
+    )
+    barcode_path = generate_barcode(payload, tmp_path / "barcode.png")
+    with Image.open(barcode_path) as barcode:
+        left, top = 20, 15
+        box = (left, top, left + barcode.width, top + barcode.height)
+        picture = Image.new("RGB", (box[2] + 20, box[3] + 20), "gray")
+        picture.paste(barcode, (left, top))
+    picture_path = tmp_path / "picture.png"
+    picture.save(picture_path)
+
+    crop_path = extract_barcode_image(picture_path, tmp_path / "crop.png", box=box)
+    assert decode_barcode(crop_path) == payload
+    assert read_barcode_data(picture_path, box=box).elements == (
+        ("DAQ", "CROP123"),
+        ("DAJ", "NH"),
+    )
 
 
 def test_exercise_requires_five_images(tmp_path):

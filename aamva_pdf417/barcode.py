@@ -82,7 +82,11 @@ def generate_barcode(
     return path
 
 
-def decode_barcode(image_path: str | Path) -> str:
+def decode_barcode(
+    image_path: str | Path,
+    *,
+    box: tuple[int, int, int, int] | None = None,
+) -> str:
     """Return the text of the first PDF417 symbol in the image.
 
     pdf417decoder reads the file first. That is the path the tests use.
@@ -91,6 +95,9 @@ def decode_barcode(image_path: str | Path) -> str:
     enlargement when the picture is small, and overlapping crops when
     the picture is large. A symbol whose narrow bars are smeared still
     raises ``DecodeError``. The text is not repaired.
+
+    ``box`` optionally limits decoding to a pixel region expressed as
+    ``(left, top, right, bottom)``. The right and bottom edges are exclusive.
     """
     path = Path(image_path)
     if not path.is_file():
@@ -98,6 +105,10 @@ def decode_barcode(image_path: str | Path) -> str:
     try:
         with Image.open(path) as image:
             prepared = image.convert("RGB")
+            if box is not None:
+                prepared = _crop_image(prepared, box)
+    except ValueError as exc:
+        raise DecodeError(str(exc)) from exc
     except OSError as exc:
         raise DecodeError(f"failed to decode {path}: {exc}") from exc
 
@@ -193,6 +204,27 @@ def _search_tiles(image: Image.Image) -> list[Image.Image]:
             continue
         tiles.append(image.crop((left, top, right, bottom)))
     return tiles
+
+
+def _crop_image(
+    image: Image.Image,
+    box: tuple[int, int, int, int],
+) -> Image.Image:
+    if (
+        not isinstance(box, tuple)
+        or len(box) != 4
+        or any(type(coordinate) is not int for coordinate in box)
+    ):
+        raise ValueError("crop box must contain four integer pixel coordinates")
+
+    left, top, right, bottom = box
+    width, height = image.size
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError(
+            f"crop box {box!r} must be a non-empty region within "
+            f"image bounds {width}x{height}"
+        )
+    return image.crop(box)
 
 
 def verify_barcode(

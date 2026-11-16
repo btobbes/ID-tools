@@ -63,6 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="write ISO-8859-1 bytes to stdout. Default output is a Python repr",
     )
+    decode.add_argument(
+        "--crop-box",
+        nargs=4,
+        type=int,
+        metavar=("LEFT", "TOP", "RIGHT", "BOTTOM"),
+        help="decode only this pixel region; right and bottom are exclusive",
+    )
 
     inspect = subparsers.add_parser(
         "inspect",
@@ -87,7 +94,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "generate":
             return _generate(args.output, args.sample, args.input, args.text)
         if args.command == "decode":
-            return _decode(args.image, args.raw)
+            box = args.crop_box
+            crop_box = None if box is None else (box[0], box[1], box[2], box[3])
+            return _decode(args.image, args.raw, crop_box)
         if args.command == "inspect":
             return _inspect(args.sample, args.input, args.strict)
     except (EncodeError, DecodeError, AamvaError, OSError) as exc:
@@ -120,8 +129,12 @@ def _generate(output: Path, sample: bool, input_path: Path | None, text: str | N
     return 0
 
 
-def _decode(image: Path, raw: bool) -> int:
-    text = decode_barcode(image)
+def _decode(
+    image: Path,
+    raw: bool,
+    box: tuple[int, int, int, int] | None = None,
+) -> int:
+    text = decode_barcode(image, box=box)
     if raw:
         sys.stdout.buffer.write(text.encode("iso-8859-1"))
         return 0

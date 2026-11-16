@@ -1,7 +1,7 @@
 """Processing steps for PDF417 AAMVA barcodes.
 
 Create, decode, verify, and read structured data from PDF417 barcode images.
-Extraction remains a placeholder; image placement supports synthetic/demo images.
+Extraction accepts an explicit crop box; image placement supports synthetic/demo images.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 import cv2
+from PIL import Image
 
 from aamva_pdf417.aamva import AamvaRecord, parse_payload
 from aamva_pdf417.barcode import (
@@ -19,6 +20,7 @@ from aamva_pdf417.barcode import (
     DEFAULT_RATIO,
     DEFAULT_SCALE,
     DEFAULT_SECURITY_LEVEL,
+    _crop_image,
     decode_barcode,
     generate_barcode,
     verify_barcode,
@@ -90,23 +92,45 @@ def verify_barcode_image(
     return verify_barcode(image_path, original_data, regenerate=regenerate)
 
 
-def read_barcode_data(image_path: str | Path) -> AamvaRecord:
+def read_barcode_data(
+    image_path: str | Path,
+    *,
+    box: tuple[int, int, int, int] | None = None,
+) -> AamvaRecord:
     """Decode an image and parse its contents as structured AAMVA data.
 
+    ``box`` optionally selects the barcode region using pixel coordinates
+    ``(left, top, right, bottom)``; right and bottom are exclusive.
     The returned record includes the header, subfiles, parsed elements,
     and any parser warnings. ``DecodeError`` is raised if no PDF417 symbol
     can be read; ``AamvaError`` is raised if its text is not an AAMVA payload.
     """
-    return parse_payload(decode_barcode(image_path))
+    return parse_payload(decode_barcode(image_path, box=box))
 
 
-def extract_barcode_image(picture_path: str | Path, output_path: str | Path) -> Path:
-    """Crop the PDF417 symbol out of a larger picture and save that crop.
+def extract_barcode_image(
+    picture_path: str | Path,
+    output_path: str | Path,
+    *,
+    box: tuple[int, int, int, int] | None = None,
+) -> Path:
+    """Crop a specified pixel region from a picture and save it as PNG.
 
-    Placeholder. Does not search the picture.
+    ``box`` is ``(left, top, right, bottom)`` with exclusive right and
+    bottom edges. A box is required; automatic barcode localization is not
+    implemented.
     """
-    del picture_path, output_path
-    raise LibraryPlaceholder("extract_barcode_image is a placeholder")
+    if box is None:
+        raise LibraryPlaceholder(
+            "extract_barcode_image requires a crop box; automatic search is not implemented"
+        )
+
+    output = Path(output_path)
+    with Image.open(picture_path) as image:
+        cropped = _crop_image(image, box)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        cropped.save(output, format="PNG")
+    return output
 
 
 def insert_barcode_into_image(

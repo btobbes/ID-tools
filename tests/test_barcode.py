@@ -117,6 +117,31 @@ def test_blank_image_has_no_barcode(tmp_path):
         raise AssertionError("expected DecodeError")
 
 
+def test_crop_box_decodes_a_barcode_in_a_larger_image(tmp_path):
+    barcode_path = generate_barcode("CROP123", tmp_path / "barcode.png")
+    with Image.open(barcode_path) as barcode:
+        left, top = 25, 30
+        box = (left, top, left + barcode.width, top + barcode.height)
+        picture = Image.new("RGB", (box[2] + 25, box[3] + 25), "gray")
+        picture.paste(barcode, (left, top))
+    picture_path = tmp_path / "picture.png"
+    picture.save(picture_path)
+
+    assert decode_barcode(picture_path, box=box) == "CROP123"
+
+
+def test_crop_box_must_fit_inside_the_image(tmp_path):
+    path = tmp_path / "blank.png"
+    Image.new("RGB", (120, 40), "white").save(path)
+
+    try:
+        decode_barcode(path, box=(0, 0, 121, 40))
+    except DecodeError as exc:
+        assert "crop box" in str(exc)
+    else:
+        raise AssertionError("expected DecodeError")
+
+
 def test_invalid_column_count_is_an_encode_error(tmp_path):
     try:
         generate_barcode("ABC", tmp_path / "x.png", columns=0)

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from aamva_pdf417.iin import jurisdiction_for_iin
 
@@ -81,7 +81,7 @@ _SUBFILE_TYPE = re.compile(r"[A-Z]{2}")
 
 
 class AamvaError(ValueError):
-    """The payload header cannot be read, or a builder input is invalid."""
+    """The payload cannot be read, or a builder/comparison input is invalid."""
 
 
 @dataclass(frozen=True)
@@ -124,8 +124,51 @@ class AamvaRecord:
         return _preferred_elements(self.subfiles)
 
 
+@dataclass(frozen=True)
+class ElementComparison:
+    element_id: str
+    expected_value: str
+    actual_values: tuple[str, ...]
+
+    @property
+    def matches(self) -> bool:
+        return (
+            len(self.actual_values) == 1
+            and self.actual_values[0] == self.expected_value
+        )
+
+
 def version_name(aamva_version: int) -> str:
     return AAMVA_VERSIONS.get(aamva_version, "unknown version")
+
+
+def compare_elements(
+    record: AamvaRecord,
+    expected_elements: Mapping[str, str],
+) -> tuple[ElementComparison, ...]:
+    """Compare selected parsed elements with caller-normalized expected values.
+
+    Results preserve duplicate values in the parsed record. A field matches
+    only when it occurs exactly once and equals the expected value.
+    """
+    actual_by_id: dict[str, list[str]] = {}
+    for element_id, value in record.elements:
+        actual_by_id.setdefault(element_id, []).append(value)
+
+    comparisons: list[ElementComparison] = []
+    for element_id, expected_value in expected_elements.items():
+        if not isinstance(element_id, str) or _ELEMENT_ID.fullmatch(element_id) is None:
+            raise AamvaError(f"element id {element_id!r} must be 3 uppercase letters")
+        if not isinstance(expected_value, str):
+            raise AamvaError(f"expected value for {element_id} must be a str")
+        comparisons.append(
+            ElementComparison(
+                element_id,
+                expected_value,
+                tuple(actual_by_id.get(element_id, ())),
+            )
+        )
+    return tuple(comparisons)
 
 
 def parse_payload(data: str | bytes) -> AamvaRecord:
