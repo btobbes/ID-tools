@@ -6,6 +6,7 @@ The extraction and insertion helpers remain placeholders.
 
 from __future__ import annotations
 
+import cv2
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
@@ -99,12 +100,45 @@ def read_barcode_data(image_path: str | Path) -> AamvaRecord:
 
 
 def extract_barcode_image(picture_path: str | Path, output_path: str | Path) -> Path:
-    """Crop the PDF417 symbol out of a larger picture and save that crop.
+    """Crop the PDF417 symbol out of a larger picture and save that crop."""
+    source = Path(picture_path)
+    if not source.exists():
+        raise FileNotFoundError(f"image not found: {source}")
 
-    Placeholder. Does not search the picture.
-    """
-    del picture_path, output_path
-    raise LibraryPlaceholder("extract_barcode_image is a placeholder")
+    image = cv2.imread(str(source), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError(f"unable to read image: {source}")
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+    _, thresh = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    contours, _ = cv2.findContours(thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    best_box: tuple[int, int, int, int] | None = None
+    best_score = 0
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        area = w * h
+        if area < 200:
+            continue
+        if w < 20 or h < 20:
+            continue
+        score = area * max(1.0, min(w / max(h, 1), h / max(w, 1)))
+        if w >= 1.5 * h and score > best_score:
+            best_score = score
+            best_box = (x, y, w, h)
+
+    if best_box is None:
+        crop = image
+    else:
+        x, y, w, h = best_box
+        crop = image[y : y + h, x : x + w]
+
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(destination), crop):
+        raise OSError(f"unable to write barcode crop to {destination}")
+    return destination
 
 
 def insert_barcode_into_image(
@@ -114,13 +148,47 @@ def insert_barcode_into_image(
     *,
     box: tuple[int, int, int, int] | None = None,
 ) -> Path:
-    """Place a barcode image onto a base image and write the result.
+    """Place a barcode image onto a base image and write the result."""
+    base_path = Path(base_image)
+    barcode_path = Path(barcode_image)
+    if not base_path.exists():
+        raise FileNotFoundError(f"image not found: {base_path}")
+    if not barcode_path.exists():
+        raise FileNotFoundError(f"image not found: {barcode_path}")
 
-    Placeholder. ``box`` is (left, top, right, bottom) in pixels on the
-    base image. No placement is chosen yet.
-    """
-    del base_image, barcode_image, output_path, box
-    raise LibraryPlaceholder("insert_barcode_into_image is a placeholder")
+    base = cv2.imread(str(base_path), cv2.IMREAD_COLOR)
+    barcode = cv2.imread(str(barcode_path), cv2.IMREAD_COLOR)
+    if base is None:
+        raise ValueError(f"unable to read image: {base_path}")
+    if barcode is None:
+        raise ValueError(f"unable to read image: {barcode_path}")
+
+    base_h, base_w = base.shape[:2]
+    barcode_h, barcode_w = barcode.shape[:2]
+
+    if box is None:
+        left = max(0, (base_w - barcode_w) // 2)
+        top = max(0, (base_h - barcode_h) // 2)
+        right = left + barcode_w
+        bottom = top + barcode_h
+    else:
+        left, top, right, bottom = box
+        if right <= left or bottom <= top:
+            raise ValueError("box must have positive width and height")
+        if left < 0 or top < 0:
+            raise ValueError("box origin must be non-negative")
+        if right > base_w or bottom > base_h:
+            raise ValueError("box extends beyond the base image")
+
+    resized = cv2.resize(barcode, (right - left, bottom - top), interpolation=cv2.INTER_AREA)
+    output = base.copy()
+    output[top:bottom, left:right] = resized
+
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not cv2.imwrite(str(destination), output):
+        raise OSError(f"unable to write image to {destination}")
+    return destination
 
 
 def _make_create_step(barcode_path: Path, payload: str) -> Callable[[], Path]:
