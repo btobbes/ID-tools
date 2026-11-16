@@ -79,14 +79,24 @@ def generate_barcode(
     return path
 
 
-def decode_barcode(image_path: str | Path) -> str:
-    """Return the text of the first PDF417 symbol in the image."""
+def decode_barcode(
+    image_path: str | Path,
+    *,
+    box: tuple[int, int, int, int] | None = None,
+) -> str:
+    """Return the text of the first PDF417 symbol in the image.
+
+    ``box`` optionally limits decoding to a pixel region expressed as
+    ``(left, top, right, bottom)``. The right and bottom edges are exclusive.
+    """
     path = Path(image_path)
     if not path.is_file():
         raise DecodeError(f"image not found: {path}")
     try:
         with Image.open(path) as image:
             prepared = image.convert("RGB")
+            if box is not None:
+                prepared = _crop_image(prepared, box)
             decoder = PDF417Decoder(prepared)
             count = decoder.decode()
             if count <= 0:
@@ -96,6 +106,27 @@ def decode_barcode(image_path: str | Path) -> str:
         raise
     except Exception as exc:
         raise DecodeError(f"failed to decode {path}: {exc}") from exc
+
+
+def _crop_image(
+    image: Image.Image,
+    box: tuple[int, int, int, int],
+) -> Image.Image:
+    if (
+        not isinstance(box, tuple)
+        or len(box) != 4
+        or any(type(coordinate) is not int for coordinate in box)
+    ):
+        raise ValueError("crop box must contain four integer pixel coordinates")
+
+    left, top, right, bottom = box
+    width, height = image.size
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError(
+            f"crop box {box!r} must be a non-empty region within "
+            f"image bounds {width}x{height}"
+        )
+    return image.crop(box)
 
 
 def verify_barcode(

@@ -1,33 +1,218 @@
 # ID-tools
 
-Code for PDF417 barcodes used on AAMVA driver license and identification cards. It writes a payload to a PNG, reads that PNG back, and splits the payload into its header and data elements.
+ID-tools is a small Python project for working with the data encoded in
+AAMVA driver license and identification card PDF417 barcodes. It can encode a
+payload as an image, decode an image back to text, parse or build an AAMVA
+payload, and report on its header, subfiles, elements, and warnings.
 
-`aamva_pdf417/library.py` is the function list. Creating a barcode from text and verifying it are implemented. Reading structured data, extracting a barcode from a larger picture, and inserting a barcode into an image are placeholders. `exercise_functions` runs every step on five images and records which calls are still placeholders.
+This project works with barcode payloads and images; it is not a card scanner
+or an identity-verification system. In particular, a successful encode/decode
+round trip only means that the image contains the same payload text. It does
+not establish that a physical card is genuine. The project does not create or
+verify jurisdiction signatures.
 
-The checked-in sample string round-trips through the barcode. Its header counts disagree with the bytes that follow, and the parser reports that mismatch while leaving the string unchanged. Read `AGENTS.md` before changing this repo.
+## What is implemented
 
-## Setup
+| Capability | Status |
+| --- | --- |
+| Generate PDF417 PNGs from text | Implemented |
+| Decode the first PDF417 symbol in an image | Implemented |
+| Compare decoded text with an expected payload | Implemented |
+| Parse AAMVA headers, subfiles, and data elements | Implemented |
+| Build a one-subfile AAMVA payload | Implemented |
+| Parse AAMVA XML DL subfiles | Implemented as a separate helper |
+| Decode or crop a known barcode region in a larger image | Implemented with an explicit crop box |
+| Automatically locate a barcode in an arbitrary picture | Not implemented |
+| Place a barcode image onto another image | Not implemented |
 
-Developed and tested on Python 3.12.
+`read_barcode_data` is implemented: it decodes an image and parses the result
+as an AAMVA record. Reading and extraction can process an explicitly selected
+region, but automatic barcode localization and image placement are not
+implemented. The decoder does not claim to locate barcodes automatically in
+card photographs.
+
+## Requirements and setup
+
+The project was tested with Python 3.12. From the repository root:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-Run commands from the repository root. `pdf417decoder` pulls in OpenCV, so the install is large.
+The pinned decoder dependencies include OpenCV and can make installation
+relatively large. On headless Linux systems, importing OpenCV may fail if the
+system library `libGL.so.1` is missing. No editable install is required; run
+the module and tests from the repository root.
 
-## Use
+## Quick start
 
 ```bash
+# Run the tests
 pytest
+
+# Encode the built-in sample, decode it, and compare the exact text
 python -m aamva_pdf417 roundtrip
-python -m aamva_pdf417 inspect
+
+# Generate a PNG from the built-in sample
 python -m aamva_pdf417 generate --sample --output sample.png
+
+# Decode a barcode image (prints a Python repr so control characters are visible)
 python -m aamva_pdf417 decode sample.png
+
+# Inspect the built-in payload
+python -m aamva_pdf417 inspect
 ```
 
-`inspect` prints warnings and still exits 0. `inspect --strict` exits 1 when any warning is present. The built-in sample has warnings, so strict mode fails on it on purpose.
+Generated PNGs and the virtual environment are gitignored.
 
-A matching round trip means the image still holds the same string. It does not say anything about a physical card.
+## Command-line commands
+
+Run `python -m aamva_pdf417 --help` or append `--help` to a command for its
+arguments.
+
+- `roundtrip [--output PATH]` generates and decodes the built-in sample, then
+  compares the result exactly. Without `--output`, it uses a temporary file.
+  If the output path already exists, that file is replaced.
+- `generate --output PATH` encodes one source: `--sample`, `--input PATH`, or
+  `--text TEXT`. The source options are mutually exclusive. Input files are
+  read as ISO-8859-1.
+- `decode IMAGE [--crop-box LEFT TOP RIGHT BOTTOM] [--raw]` decodes the first
+  PDF417 symbol. Use `--crop-box` when the symbol is inside a larger image and
+  decoding the whole image does not work. Coordinates are pixels from the
+  image's top-left; right and bottom are exclusive. By default the command
+  prints a Python representation of the text; `--raw` writes ISO-8859-1 bytes
+  to standard output.
+- `inspect [--sample | --input PATH] [--strict]` parses and prints a payload
+  report. With no source option, it inspects the built-in sample. Input files
+  are read as ISO-8859-1.
+
+`inspect` prints warnings but exits successfully by default. `--strict` makes
+it exit with status 1 when warnings are present. The built-in sample has known
+header/designator inconsistencies and an issuer-versus-jurisdiction mismatch,
+so `inspect --strict` is expected to fail for that sample.
+
+## Python modules
+
+- `aamva_pdf417.aamva` parses (`parse_payload`) and builds (`build_payload`)
+  AAMVA payload strings, formats parsed records (`format_record`), and
+  compares selected fields (`compare_elements`). Import this module when
+  working with payload text only; it does not load OpenCV.
+- `aamva_pdf417.barcode` generates PNGs (`generate_barcode`), decodes barcode
+  images (`decode_barcode`, with an optional crop box), and verifies round
+  trips (`verify_barcode`).
+- `aamva_pdf417.library` provides processing-step wrappers, including
+  `read_barcode_data` (accepts an optional crop box) and
+  `extract_barcode_image` (requires a crop box and saves it as PNG), plus
+  `exercise_functions` for running the steps and collecting results.
+- `aamva_pdf417.xml_parser` provides `parse_xml_payload` for AAMVA XML
+  containing a DL subfile, plus `print_fields` for displaying its results.
+- `aamva_pdf417.iin` contains the issuer table and
+  `jurisdiction_for_iin` lookup.
+
+Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads the decoder
+and OpenCV. The package's `__init__` does not import these modules.
+
+### Library processing steps
+
+`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD)` requires
+exactly five image paths. For each path it:
+
+1. Generates a barcode PNG from `payload`.
+2. Verifies that generated PNG without regenerating it.
+3. Decodes the generated PNG and parses it as an AAMVA record.
+4. Tries to extract a barcode from the supplied picture. This exercise call
+   has no crop box, so extraction reports a placeholder until one is supplied
+   through the library function directly.
+5. Tries to insert the generated barcode into the supplied picture.
+
+The generated barcode is written as `image-<n>-barcode.png` in `output_dir`.
+Each attempt is reported as successful, a placeholder, or an error; a failed
+step does not prevent later steps from being attempted. Insertion remains a
+placeholder.
+
+## Payload and barcode behavior
+
+Payload parsing follows the 2026 AAMVA DL/ID Card Design Standard header and
+subfile layout. It preserves the input rather than repairing it. A malformed
+or inconsistent designator can produce a warning; if no designator yields a
+subfile, the parser attempts to recover one by scanning for a DL, ID, or
+jurisdiction subfile. Invalid or missing required header fields raise
+`AamvaError`.
+
+`build_payload` creates one subfile with a 21-byte header, a 10-byte
+designator, and a matching byte offset and length. Element values must be
+ISO-8859-1 and cannot contain LF, RS, or CR. `parse_payload` accepts either a
+string or bytes; bytes are interpreted as ISO-8859-1.
+
+Barcode text is encoded as ISO-8859-1. The default PDF417 settings are six
+columns, error-correction level 3, scale 4, ratio 3, and padding 20.
+Verification compares the complete decoded text, including control
+characters such as LF, RS, and CR. `verify_barcode` regenerates the image by
+default; pass `regenerate=False` to check an existing image without writing
+to it. Encoding and decoding failures raise `EncodeError` and `DecodeError`;
+a text mismatch returns `False`.
+
+For a barcode inside a larger picture, provide its pixel region:
+
+```bash
+python -m aamva_pdf417 decode card.png --crop-box 100 100 500 300
+```
+
+Replace the example coordinates with the barcode region in your image. The
+four coordinates must define a non-empty region inside the image. The origin
+is the top-left corner, and the right and bottom edges are exclusive. The
+decoder does not automatically find the barcode; select the region from the
+image before calling it. In Python, `decode_barcode(path, box=(...))` and
+`read_barcode_data(path, box=(...))` use the same coordinates.
+
+To decode and then print the parsed AAMVA fields from the command line:
+
+```bash
+python -m aamva_pdf417 decode card.png --crop-box 100 100 500 300 --raw > payload.txt
+python -m aamva_pdf417 inspect --input payload.txt
+```
+
+Use the same image-specific coordinates in both commands; replace the example
+values with the barcode's actual bounds.
+
+### Comparing printed and encoded fields
+
+First make sure the front and back belong to the same ID; do not compare a
+barcode result from a different image just because it was decoded earlier.
+If the pairing is unclear or a crop cannot be decoded, resolve that before
+reporting field mismatches.
+
+`compare_elements(record, expected)` compares exact element values and reports
+missing or duplicate elements as non-matches. Supply expected values in the
+encoded form: for example, dates as `MMDDCCYY` and sex using the AAMVA code,
+not the printed label. It does not OCR the card, normalize values, or
+authenticate an ID.
+
+```python
+from aamva_pdf417.aamva import compare_elements
+from aamva_pdf417.library import read_barcode_data
+
+record = read_barcode_data("back.png", box=(100, 100, 500, 300))
+expected = {"DAQ": "TEST123", "DBB": "01011990"}
+for comparison in compare_elements(record, expected):
+    actual = ", ".join(comparison.actual_values) or "(missing)"
+    print(comparison.element_id, comparison.expected_value, actual, comparison.matches)
+```
+
+The crop and expected values above are examples; replace them with values for
+the paired images.
+
+## Built-in sample
+
+`SAMPLE_PAYLOAD` is retained as a byte-exact development fixture. Its header
+declares two subfile designators although only one is present; its DL
+designator points beyond the end of the payload; and its IIN is New York while
+its address jurisdiction is Nevada. The parser reports these conditions and
+recovers the data elements by scanning. The sample is useful for demonstrating
+warnings and exact barcode round trips, but it is intentionally not a clean
+payload.
+
+The issuer table is based on AAMVA's published
+[Issuer Identification Numbers list](https://www.aamva.org/identity/issuer-identification-numbers-(iin)).

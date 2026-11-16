@@ -1,6 +1,7 @@
 from aamva_pdf417.aamva import (
     AamvaError,
     build_payload,
+    compare_elements,
     format_record,
     parse_payload,
 )
@@ -101,6 +102,35 @@ def test_build_payload_round_trips_through_the_parser():
     assert record.designators[0].offset == 31
     assert record.designators[0].length == len(payload) - 31
     assert payload.endswith("\r")
+
+
+def test_compare_elements_reports_matches_mismatches_missing_and_duplicates():
+    record = parse_payload(
+        build_payload(
+            iin="636000",
+            aamva_version=10,
+            jurisdiction_version=0,
+            elements=(
+                ("DAQ", "TEST123"),
+                ("DCS", "SAMPLE"),
+                ("DCS", "OTHER"),
+                ("DBB", "01011990"),
+            ),
+        )
+    )
+    comparisons = compare_elements(
+        record,
+        {"DAQ": "TEST123", "DCS": "SAMPLE", "DAC": "JANE", "DBB": "02021990"},
+    )
+
+    assert [comparison.matches for comparison in comparisons] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert comparisons[1].actual_values == ("SAMPLE", "OTHER")
+    assert comparisons[2].actual_values == ()
 
 
 def test_builder_rejects_bad_inputs():
