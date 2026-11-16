@@ -123,6 +123,30 @@ def insert_barcode_into_image(
     raise LibraryPlaceholder("insert_barcode_into_image is a placeholder")
 
 
+def _make_create_step(barcode_path: Path, payload: str) -> Callable[[], Path]:
+    return lambda: create_barcode_from_text(payload, barcode_path)
+
+
+def _make_verify_step(barcode_path: Path, payload: str) -> Callable[[], bool]:
+    return lambda: verify_barcode_image(barcode_path, payload, regenerate=False)
+
+
+def _make_read_step(barcode_path: Path) -> Callable[[], AamvaRecord]:
+    return lambda: read_barcode_data(barcode_path)
+
+
+def _make_extract_step(picture: Path, output_path: Path) -> Callable[[], Path]:
+    return lambda: extract_barcode_image(picture, output_path)
+
+
+def _make_insert_step(
+    picture: Path,
+    barcode_path: Path,
+    output_path: Path,
+) -> Callable[[], Path]:
+    return lambda: insert_barcode_into_image(picture, barcode_path, output_path)
+
+
 def exercise_functions(
     images: Sequence[str | Path],
     output_dir: str | Path,
@@ -152,32 +176,11 @@ def exercise_functions(
         extract_path = destination / f"image-{index}-extract.png"
         insert_path = destination / f"image-{index}-insert.png"
         calls: tuple[tuple[str, Callable[[], object]], ...] = (
-            (
-                "create_barcode_from_text",
-                lambda path=barcode_path: create_barcode_from_text(payload, path),
-            ),
-            (
-                "verify_barcode_image",
-                lambda path=barcode_path: verify_barcode_image(
-                    path, payload, regenerate=False
-                ),
-            ),
-            (
-                "read_barcode_data",
-                lambda path=barcode_path: read_barcode_data(path),
-            ),
-            (
-                "extract_barcode_image",
-                lambda image=picture, path=extract_path: extract_barcode_image(
-                    image, path
-                ),
-            ),
-            (
-                "insert_barcode_into_image",
-                lambda image=picture, barcode=barcode_path, path=insert_path: (
-                    insert_barcode_into_image(image, barcode, path)
-                ),
-            ),
+            ("create_barcode_from_text", _make_create_step(barcode_path, payload)),
+            ("verify_barcode_image", _make_verify_step(barcode_path, payload)),
+            ("read_barcode_data", _make_read_step(barcode_path)),
+            ("extract_barcode_image", _make_extract_step(picture, extract_path)),
+            ("insert_barcode_into_image", _make_insert_step(picture, barcode_path, insert_path)),
         )
         for name, action in calls:
             steps.append(_attempt(name, picture, action))
