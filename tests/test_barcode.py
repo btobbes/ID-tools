@@ -1,4 +1,7 @@
+import io
+
 from PIL import Image
+from pdf417decoder import PDF417Decoder
 
 from aamva_pdf417.aamva import build_payload
 from aamva_pdf417.barcode import (
@@ -69,6 +72,38 @@ def test_non_latin1_text_is_rejected(tmp_path):
         assert "ISO-8859-1" in str(exc)
     else:
         raise AssertionError("expected EncodeError")
+
+
+def test_symbol_without_a_quiet_zone_still_decodes(tmp_path):
+    path = tmp_path / "padded.png"
+    generate_barcode(SAMPLE_PAYLOAD, path)
+    with Image.open(path) as image:
+        gray = image.convert("L")
+        pixels = gray.load()
+        width, height = gray.size
+        xs = [x for y in range(height) for x in range(width) if pixels[x, y] < 128]
+        ys = [y for y in range(height) for x in range(width) if pixels[x, y] < 128]
+        tight = image.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+    cropped = tmp_path / "tight.png"
+    tight.save(cropped)
+    with Image.open(cropped) as check:
+        assert PDF417Decoder(check.convert("RGB")).decode() == 0
+    assert decode_barcode(cropped) == SAMPLE_PAYLOAD
+
+
+def test_soft_jpeg_uses_the_second_reader(tmp_path):
+    payload = "JPEG-BLUR-TEST"
+    source = tmp_path / "sharp.png"
+    generate_barcode(payload, source, scale=3, padding=10, columns=3)
+    with Image.open(source) as image:
+        small = image.resize((image.width // 2, image.height // 2), Image.Resampling.BILINEAR)
+    buffer = io.BytesIO()
+    small.save(buffer, format="JPEG", quality=25)
+    jpeg_path = tmp_path / "soft.jpg"
+    jpeg_path.write_bytes(buffer.getvalue())
+    with Image.open(jpeg_path) as jpeg:
+        assert PDF417Decoder(jpeg.convert("RGB")).decode() == 0
+    assert decode_barcode(jpeg_path) == payload
 
 
 def test_blank_image_has_no_barcode(tmp_path):

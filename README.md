@@ -9,7 +9,8 @@ This project works with barcode payloads and images; it is not a card scanner
 or an identity-verification system. In particular, a successful encode/decode
 round trip only means that the image contains the same payload text. It does
 not establish that a physical card is genuine. The project does not create or
-verify jurisdiction signatures.
+verify jurisdiction signatures. Image placement is for synthetic
+demonstrations only; do not use it to alter real identity documents.
 
 ## What is implemented
 
@@ -22,14 +23,17 @@ verify jurisdiction signatures.
 | Build a one-subfile AAMVA payload | Implemented |
 | Parse AAMVA XML DL subfiles | Implemented as a separate helper |
 | Decode or crop a known barcode region in a larger image | Implemented with an explicit crop box |
-| Automatically locate a barcode in an arbitrary picture | Not implemented |
-| Place a barcode image onto another image | Not implemented |
+| Try fallback and tiled decoding on a larger image | Best effort |
+| Extract a user-selected crop from an image | Implemented with an explicit crop box |
+| Automatically find and save a barcode crop | Not implemented |
+| Place a barcode onto a synthetic/demo image | Implemented |
 
 `read_barcode_data` is implemented: it decodes an image and parses the result
 as an AAMVA record. Reading and extraction can process an explicitly selected
-region, but automatic barcode localization and image placement are not
-implemented. The decoder does not claim to locate barcodes automatically in
-card photographs.
+region. The decoder tries fallback readers and overlapping image regions if
+the first reader finds nothing, but this is best-effort and does not guarantee
+that a card photograph can be decoded. Image placement is restricted to
+synthetic/demo images.
 
 ## Requirements and setup
 
@@ -63,6 +67,9 @@ python -m aamva_pdf417 decode sample.png
 
 # Inspect the built-in payload
 python -m aamva_pdf417 inspect
+
+# Generate a clearly synthetic, non-identification demo
+python examples/generate_california_demo.py --output-dir generated-demo
 ```
 
 Generated PNGs and the virtual environment are gitignored.
@@ -80,7 +87,9 @@ arguments.
   read as ISO-8859-1.
 - `decode IMAGE [--crop-box LEFT TOP RIGHT BOTTOM] [--raw]` decodes the first
   PDF417 symbol. Use `--crop-box` when the symbol is inside a larger image and
-  decoding the whole image does not work. Coordinates are pixels from the
+  decoding the whole image does not work. Without a box the decoder tries
+  fallback readers and overlapping regions, but is not guaranteed to find a
+  symbol. Coordinates are pixels from the
   image's top-left; right and bottom are exclusive. By default the command
   prints a Python representation of the text; `--raw` writes ISO-8859-1 bytes
   to standard output.
@@ -104,8 +113,9 @@ so `inspect --strict` is expected to fail for that sample.
   trips (`verify_barcode`).
 - `aamva_pdf417.library` provides processing-step wrappers, including
   `read_barcode_data` (accepts an optional crop box) and
-  `extract_barcode_image` (requires a crop box and saves it as PNG), plus
-  `exercise_functions` for running the steps and collecting results.
+  `extract_barcode_image` (requires a crop box and saves it as PNG),
+  `insert_barcode_into_image` for synthetic/demo images, and `exercise_functions`
+  for running the steps and collecting results.
 - `aamva_pdf417.xml_parser` provides `parse_xml_payload` for AAMVA XML
   containing a DL subfile, plus `print_fields` for displaying its results.
 - `aamva_pdf417.iin` contains the issuer table and
@@ -129,8 +139,9 @@ exactly five image paths. For each path it:
 
 The generated barcode is written as `image-<n>-barcode.png` in `output_dir`.
 Each attempt is reported as successful, a placeholder, or an error; a failed
-step does not prevent later steps from being attempted. Insertion remains a
-placeholder.
+step does not prevent later steps from being attempted. Insertion only
+supports synthetic/demo images; do not use it to modify real identity
+documents.
 
 ## Payload and barcode behavior
 
@@ -162,9 +173,9 @@ python -m aamva_pdf417 decode card.png --crop-box 100 100 500 300
 
 Replace the example coordinates with the barcode region in your image. The
 four coordinates must define a non-empty region inside the image. The origin
-is the top-left corner, and the right and bottom edges are exclusive. The
-decoder does not automatically find the barcode; select the region from the
-image before calling it. In Python, `decode_barcode(path, box=(...))` and
+is the top-left corner, and the right and bottom edges are exclusive. Without
+a box the decoder tries fallback readers and overlapping image regions, but
+this best-effort search is not guaranteed. In Python, `decode_barcode(path, box=(...))` and
 `read_barcode_data(path, box=(...))` use the same coordinates.
 
 To decode and then print the parsed AAMVA fields from the command line:
@@ -216,3 +227,13 @@ payload.
 
 The issuer table is based on AAMVA's published
 [Issuer Identification Numbers list](https://www.aamva.org/identity/issuer-identification-numbers-(iin)).
+
+`decode` tries a second reader and searches overlapping parts of a larger
+picture when the first reader finds no symbol. This is best-effort: it does
+not rebuild bars that are no longer there, and a failed decode must not be
+replaced with inferred or previously decoded data.
+
+The demo script writes a synthetic AAMVA PDF417 barcode and a clearly labeled
+California test graphic. It uses California's IIN and `DAJ=CA`, but generic
+barcode settings rather than a California card layout. The output is not
+valid for identification.

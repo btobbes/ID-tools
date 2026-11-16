@@ -10,7 +10,7 @@ def test_parse_xml_payload_required_fields():
     assert required["License number"] == "TEST0001"
     assert required["Vehicle class"] == "C"
     assert required["Expiration date"] == "01012030"
-    assert optional["City"] == "TESTCITY"
+    assert required["City"] == "TESTCITY"
 
 
 def test_parse_xml_payload_missing_dl_subfile_raises():
