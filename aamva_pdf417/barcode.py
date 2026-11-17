@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image
+import zxingcpp
+from PIL import Image, ImageOps
 from pdf417decoder import PDF417Decoder
 from pdf417gen import encode, render_image
 
@@ -80,22 +81,51 @@ def generate_barcode(
 
 
 def decode_barcode(image_path: str | Path) -> str:
-    """Return the text of the first PDF417 symbol in the image."""
+    """Return the text of the first PDF417 symbol in an image or photo.
+
+    The original decoder is used first for clean symbols. ZXing is used as a
+    fallback, including small image rotations for photographed symbols.
+    """
     path = Path(image_path)
     if not path.is_file():
         raise DecodeError(f"image not found: {path}")
     try:
         with Image.open(path) as image:
-            prepared = image.convert("RGB")
+            prepared = ImageOps.exif_transpose(image).convert("RGB")
             decoder = PDF417Decoder(prepared)
             count = decoder.decode()
-            if count <= 0:
-                raise DecodeError("no PDF417 barcode found")
-            return decoder.barcode_data_index_to_string(0)
+            if count > 0:
+                return decoder.barcode_data_index_to_string(0)
+            decoded = _decode_with_zxing(prepared)
+            if decoded is not None:
+                return decoded
+            raise DecodeError("no PDF417 barcode found")
     except DecodeError:
         raise
     except Exception as exc:
         raise DecodeError(f"failed to decode {path}: {exc}") from exc
+
+
+def _decode_with_zxing(image: Image.Image) -> str | None:
+    angles = (0, *(angle for degrees in range(1, 9) for angle in (-degrees, degrees)))
+    for angle in angles:
+        candidate = (
+            image
+            if angle == 0
+            else image.rotate(
+                angle,
+                resample=Image.Resampling.BICUBIC,
+                expand=False,
+                fillcolor="white",
+            )
+        )
+        results = zxingcpp.read_barcodes(
+            candidate,
+            formats=zxingcpp.BarcodeFormat.PDF417,
+        )
+        if results:
+            return bytes(results[0].bytes).decode(BARCODE_ENCODING)
+    return None
 
 
 def verify_barcode(

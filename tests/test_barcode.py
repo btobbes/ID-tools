@@ -1,5 +1,6 @@
 from PIL import Image
 
+import aamva_pdf417.barcode as barcode_module
 from aamva_pdf417.aamva import build_payload
 from aamva_pdf417.barcode import (
     DEFAULT_COLUMNS,
@@ -80,6 +81,26 @@ def test_blank_image_has_no_barcode(tmp_path):
         assert "no PDF417" in str(exc)
     else:
         raise AssertionError("expected DecodeError")
+
+
+def test_rotated_photo_uses_zxing_fallback(tmp_path, monkeypatch):
+    source = tmp_path / "source.png"
+    photo = tmp_path / "photo.png"
+    generate_barcode("PHOTO TEST", source)
+    with Image.open(source) as barcode:
+        canvas = Image.new("RGB", (barcode.width + 80, barcode.height + 80), "white")
+        canvas.paste(barcode, (40, 40))
+    canvas.rotate(-4, resample=Image.Resampling.BICUBIC).save(photo)
+
+    class NoBarcodeFound:
+        def __init__(self, image):
+            pass
+
+        def decode(self):
+            return 0
+
+    monkeypatch.setattr(barcode_module, "PDF417Decoder", NoBarcodeFound)
+    assert decode_barcode(photo) == "PHOTO TEST"
 
 
 def test_invalid_column_count_is_an_encode_error(tmp_path):

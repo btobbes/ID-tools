@@ -6,13 +6,16 @@ Run these from the repository root:
     python -m aamva_pdf417 inspect
     python -m aamva_pdf417 generate --sample --output sample.png
     python -m aamva_pdf417 decode sample.png
+    python -m aamva_pdf417 compare --front front.jpg --back back.jpg
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 
 from aamva_pdf417.aamva import AamvaError, format_record, parse_payload
@@ -23,6 +26,12 @@ from aamva_pdf417.barcode import (
     generate_barcode,
     verify_barcode,
 )
+from aamva_pdf417.comparison import (
+    OCR_REVIEW_THRESHOLD,
+    compare_front_fields,
+    inspect_barcode_payload,
+)
+from aamva_pdf417.front_ocr import OcrError, read_front_details
 from aamva_pdf417.sample_data import SAMPLE_PAYLOAD
 
 
@@ -64,6 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         help="write ISO-8859-1 bytes to stdout. Default output is a Python repr",
     )
 
+    compare = subparsers.add_parser(
+        "compare",
+        help="OCR front-side fields and compare them with a decoded back barcode",
+    )
+    compare.add_argument("--front", required=True, type=Path, help="front-side image")
+    compare.add_argument("--back", required=True, type=Path, help="back-side image")
+
     inspect = subparsers.add_parser(
         "inspect",
         help="parse a payload and print the header, warnings, and elements",
@@ -88,9 +104,11 @@ def main(argv: list[str] | None = None) -> int:
             return _generate(args.output, args.sample, args.input, args.text)
         if args.command == "decode":
             return _decode(args.image, args.raw)
+        if args.command == "compare":
+            return _compare(args.front, args.back)
         if args.command == "inspect":
             return _inspect(args.sample, args.input, args.strict)
-    except (EncodeError, DecodeError, AamvaError, OSError) as exc:
+    except (EncodeError, DecodeError, AamvaError, OcrError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     raise RuntimeError(f"unknown command {args.command}")
@@ -126,6 +144,52 @@ def _decode(image: Path, raw: bool) -> int:
         sys.stdout.buffer.write(text.encode("iso-8859-1"))
         return 0
     print(repr(text))
+    return 0
+
+
+def _compare(front_image: Path, back_image: Path) -> int:
+    front = read_front_details(front_image)
+    payload = decode_barcode(back_image)
+    barcode = inspect_barcode_payload(payload)
+    comparison = compare_front_fields(front.fields, barcode, front.confidences)
+    issuer = barcode.issuer
+    fields = dict(barcode.elements)
+    statuses: dict[str, int] = {}
+    for item in comparison.comparisons:
+        statuses[item.status] = statuses.get(item.status, 0) + 1
+    report = {
+        "front_ocr": {
+            "fields": front.fields,
+            "confidences": front.confidences,
+            "raw_text": front.raw_text,
+            "warnings": front.warnings,
+        },
+        "barcode": {
+            "standard_format": barcode.standard_format,
+            "file_type": barcode.file_type,
+            "iin": barcode.iin,
+            "issuer": (
+                {
+                    "name": issuer.name,
+                    "abbreviation": issuer.abbreviation,
+                    "country": issuer.country,
+                }
+                if issuer is not None
+                else None
+            ),
+            "elements": fields,
+            "warnings": barcode.warnings,
+        },
+        "comparison": [asdict(item) for item in comparison.comparisons],
+        "summary": statuses,
+        "ocr_confidence_review_threshold": OCR_REVIEW_THRESHOLD,
+        "warnings": list(dict.fromkeys(front.warnings + comparison.warnings)),
+        "note": (
+            "OCR and barcode comparisons are advisory. A match does not prove "
+            "that an ID is genuine."
+        ),
+    }
+    print(json.dumps(report, indent=2))
     return 0
 
 

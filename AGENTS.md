@@ -2,15 +2,17 @@
 
 This file is for an agent editing ID-tools. Read it before changing code.
 
-The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create and verify are implemented. Read, extract, and insert raise `LibraryPlaceholder`. Fill a placeholder in by replacing that raise and updating `tests/test_library.py`. Do not add unrelated ID features.
+The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create, verify, and structured read are implemented. Extract and insert raise `LibraryPlaceholder`. Fill a placeholder in by replacing that raise and updating `tests/test_library.py`. Do not add unrelated ID features.
 
 A matching round trip means the PNG still holds the same string. It says nothing about whether a physical card is genuine. The 2026 card design standard describes an ECDSA signature stored in a SIG element. There is no code here to create or check one. Leave it that way unless the task is explicitly about that signature, and even then do not invent a private key or a fake jurisdiction signature.
 
 ## Layout
 
-- `aamva_pdf417/library.py` is the processing-step list. Create and verify call into `barcode.py`. Read, extract, and insert are placeholders. `exercise_functions` runs every step on five images.
-- `aamva_pdf417/barcode.py` encodes and decodes PNGs.
+- `aamva_pdf417/library.py` is the processing-step list. Create, verify, and read call into `barcode.py` and `aamva.py`. Extract and insert are placeholders. `exercise_functions` runs every step on five images.
+- `aamva_pdf417/barcode.py` encodes PDF417 images and decodes symbols from images or photos.
 - `aamva_pdf417/aamva.py` parses and builds payload strings.
+- `aamva_pdf417/comparison.py` compares front fields to decoded barcode elements and reports format warnings.
+- `aamva_pdf417/front_ocr.py` runs local Tesseract OCR on front-side images.
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
 - `aamva_pdf417/sample_data.py` holds the byte-exact fixture from the original script.
 - `aamva_pdf417/__main__.py` is the command line.
@@ -18,7 +20,7 @@ A matching round trip means the PNG still holds the same string. It says nothing
 - `requirements.txt` pins the versions the tests ran against.
 - `README.md` is the short human overview.
 
-Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder`. The package `__init__` does not import those modules.
+Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder` and ZXing-C++. The package `__init__` does not import those modules.
 
 ## Setup and commands
 
@@ -33,8 +35,12 @@ python -m aamva_pdf417 roundtrip
 python -m aamva_pdf417 inspect
 python -m aamva_pdf417 generate --sample --output sample.png
 python -m aamva_pdf417 decode sample.png
+python -m aamva_pdf417 compare --front front.jpg --back back.jpg
 python -m aamva_pdf417 inspect --input payload.txt --strict
 ```
+
+The `compare` command also requires the Tesseract executable. On Debian or
+Ubuntu, install it with `sudo apt-get install tesseract-ocr`.
 
 `python -m aamva_pdf417` works from the repo root because that directory is on `sys.path`. `pytest` adds it too, via `pyproject.toml`. There is no editable install.
 
@@ -52,13 +58,34 @@ These names are the library surface. Keep them stable.
 
 `verify_barcode_image(image_path, original_data, regenerate=True) -> bool` is implemented. It calls `verify_barcode`.
 
-`read_barcode_data(image_path)` is a placeholder. `decode_barcode` already returns the raw symbol string. This function is the structured read (decode, then `parse_payload`) and it must stay a placeholder until that work is actually done. Do not make it a silent alias of `decode_barcode`.
+`read_barcode_data(image_path) -> AamvaRecord` decodes an image and parses its
+payload with the strict AAMVA parser. `decode_barcode` returns raw symbol text.
+Use `comparison.inspect_barcode_payload` when a comparison report needs to
+recover fields from its narrowly supported non-standard legacy header; do not
+weaken `parse_payload`.
 
 `extract_barcode_image(picture_path, output_path) -> Path` is a placeholder. It will crop the PDF417 symbol out of a larger picture. It does not search the picture yet.
 
 `insert_barcode_into_image(base_image, barcode_image, output_path, box=None) -> Path` is a placeholder. `box` is `(left, top, right, bottom)` in pixels on the base image. No placement is chosen yet.
 
-`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create and verify use `payload` and write `image-<n>-barcode.png` under `output_dir`. The five paths are the pictures passed to read, extract, and insert. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run. A placeholder that starts working must change `tests/test_library.py`, which currently expects read, extract, and insert to report `placeholder`.
+`exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create and verify use `payload` and write `image-<n>-barcode.png` under `output_dir`. Read receives that generated barcode; extract and insert receive the original picture. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run. Extract and insert remain placeholders and their tests expect `placeholder`.
+
+## Comparing front and back
+
+`python -m aamva_pdf417 compare --front front.jpg --back back.jpg` runs local
+Tesseract OCR on the front, decodes the PDF417 barcode on the back, and emits a
+JSON field-by-field comparison with OCR confidence and format warnings. A
+single photo containing both sides can be passed for both arguments. Tesseract
+requires the Python package in `requirements.txt` and the system executable
+(`tesseract-ocr` on Debian/Ubuntu). Comparison statuses are `match`,
+`mismatch`, `partial_match`, `low_confidence`, and `unavailable`; confidence
+below 40 is flagged for review.
+
+`aamva_pdf417.comparison.inspect_barcode_payload` can recover fields from a
+narrowly recognized older, non-standard header for comparison, but never
+rewrites or relaxes `parse_payload`. Treat OCR and matches as review aids only:
+they are not an authenticity verdict. The project does not validate document
+signatures or determine whether a physical card is genuine.
 
 ## Barcode API
 
@@ -76,7 +103,11 @@ Encoding is ISO-8859-1, which is the character set named in the standard. `pdf41
 
 Defaults, from the original script: `columns=6`, `security_level=3`, `scale=4`, `ratio=3`, `padding=20`. The AAMVA standard requires error correction of at least 3 and recommends 5 when the symbol fits. These defaults are what the tests decode. They do not set the X dimension, a quiet zone in millimetres, or a print grade. If you change them, re-run `pytest`. A payload that does not fit raises `ValueError` inside pdf417gen, and `generate_barcode` turns that into `EncodeError`. pdf417gen's error text says the security level must be between 1 and 8, but its check allows 0. Keep AAMVA output at 3 or higher.
 
-`decode_barcode` returns the first symbol when an image contains more than one. The tests use clean PNGs from `render_image`. A photo of a card is a different problem and this decoder path is not claimed to solve it.
+`decode_barcode` returns the first symbol when an image contains more than one.
+It first uses `pdf417decoder`, then falls back to ZXing and rotations up to
+eight degrees. This improves photo decoding but does not guarantee success on
+blurred or obscured symbols. Decoding and front-to-back matches do not establish
+that a physical card is genuine.
 
 ## Payload API
 

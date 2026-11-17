@@ -1,0 +1,322 @@
+"""Compare OCR-readable front fields with fields decoded from a PDF417 symbol."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Mapping
+
+from aamva_pdf417.aamva import AamvaError, parse_payload
+from aamva_pdf417.iin import ISSUERS, Issuer, jurisdiction_for_iin
+
+OCR_REVIEW_THRESHOLD = 40.0
+_LEGACY_HEADER = re.compile(
+    r"^@\n(?P<record_separator>\x1c)\r(?P<file_type>AAMVA)"
+    r"(?P<iin>\d{6})(?P<aamva_version>\d{2})(?P<jurisdiction_version>\d{2})"
+    r"(?P<subfile_type>DL|ID)(?P<offset>\d{4})(?P<length>\d{4})",
+    re.DOTALL,
+)
+_ELEMENT = re.compile(r"^([A-Z]{3})(.*)$")
+_DATE_ELEMENTS = {"DBA": "expiration_date", "DBB": "date_of_birth", "DBD": "issue_date"}
+_FIELD_ELEMENTS = {
+    "license_number": ("DAQ",),
+    "street": ("DAG",),
+    "city": ("DAI",),
+    "state": ("DAJ",),
+    "postal_code": ("DAK",),
+    "sex": ("DBC",),
+    "height": ("DAU",),
+    "eye_color": ("DAY",),
+    "hair_color": ("DAZ",),
+}
+_STATE_CODES = {
+    issuer.name.casefold(): issuer.abbreviation.upper()
+    for issuer in ISSUERS
+    if issuer.country == "USA" and issuer.abbreviation
+}
+_STATE_CODES.update({code.casefold(): code for code in _STATE_CODES.values()})
+
+
+@dataclass(frozen=True)
+class BarcodeSnapshot:
+    """Fields recovered from a barcode, with format warnings kept separate."""
+
+    iin: str | None
+    file_type: str | None
+    elements: tuple[tuple[str, str], ...]
+    warnings: tuple[str, ...]
+    standard_format: bool
+
+    @property
+    def issuer(self) -> Issuer | None:
+        return jurisdiction_for_iin(self.iin) if self.iin is not None else None
+
+
+@dataclass(frozen=True)
+class FieldComparison:
+    field: str
+    front: str | None
+    barcode: str | None
+    status: str
+    front_confidence: float | None = None
+
+
+@dataclass(frozen=True)
+class ComparisonReport:
+    comparisons: tuple[FieldComparison, ...]
+    warnings: tuple[str, ...]
+
+
+def inspect_barcode_payload(payload: str | bytes) -> BarcodeSnapshot:
+    """Read comparable fields without relaxing ``parse_payload`` validation.
+
+    A narrowly recognized older/non-standard header can still be inspected,
+    but it is reported as non-standard and is never rewritten or accepted by
+    the standards parser.
+    """
+    try:
+        record = parse_payload(payload)
+    except AamvaError as strict_error:
+        text = _payload_text(payload)
+        match = _LEGACY_HEADER.match(text)
+        if match is None:
+            raise strict_error
+        return _inspect_legacy_payload(text, match)
+
+    return BarcodeSnapshot(
+        iin=record.header.iin,
+        file_type=record.header.file_type,
+        elements=record.elements,
+        warnings=record.warnings,
+        standard_format=True,
+    )
+
+
+def compare_front_fields(
+    front_fields: Mapping[str, str],
+    barcode: BarcodeSnapshot,
+    front_confidences: Mapping[str, float] | None = None,
+) -> ComparisonReport:
+    """Compare fields using conservative, field-specific normalization."""
+    barcode_fields = _canonical_barcode_fields(barcode)
+    confidences = front_confidences or {}
+    comparisons: list[FieldComparison] = []
+    for field in (
+        "license_number",
+        "full_name",
+        "date_of_birth",
+        "expiration_date",
+        "issue_date",
+        "street",
+        "city",
+        "state",
+        "postal_code",
+        "sex",
+        "height",
+        "eye_color",
+        "hair_color",
+    ):
+        front = _clean(front_fields.get(field))
+        back = _clean(barcode_fields.get(field))
+        confidence = confidences.get(field)
+        status = _comparison_status(field, front, back)
+        if (
+            status != "unavailable"
+            and confidence is not None
+            and confidence < OCR_REVIEW_THRESHOLD
+        ):
+            status = "low_confidence"
+        comparisons.append(
+            FieldComparison(field, front, back, status, confidence)
+        )
+
+    issuer = barcode.issuer
+    front_state = _clean(front_fields.get("state"))
+    if issuer is not None and issuer.abbreviation and front_state:
+        issuer_state = issuer.abbreviation
+        confidence = confidences.get("state")
+        status = _comparison_status("state", front_state, issuer_state)
+        if (
+            status != "unavailable"
+            and confidence is not None
+            and confidence < OCR_REVIEW_THRESHOLD
+        ):
+            status = "low_confidence"
+        comparisons.append(
+            FieldComparison(
+                "issuer_state",
+                front_state,
+                issuer_state,
+                status,
+                confidence,
+            )
+        )
+
+    warnings = list(barcode.warnings)
+    for field, confidence in confidences.items():
+        if confidence < OCR_REVIEW_THRESHOLD:
+            warnings.append(
+                f"OCR confidence for {field} is low ({confidence:.1f}); review the image"
+            )
+    elements = dict(barcode.elements)
+    if issuer is not None and issuer.abbreviation:
+        address_state = _clean(elements.get("DAJ"))
+        if address_state and _normalize("state", address_state) != _normalize(
+            "state", issuer.abbreviation
+        ) and not any(
+            warning.startswith(f"IIN {barcode.iin}") and "DAJ" in warning
+            for warning in warnings
+        ):
+            warnings.append(
+                f"IIN {barcode.iin} identifies {issuer.name} ({issuer.abbreviation}), "
+                f"but barcode DAJ is {address_state}"
+            )
+    for element_id in _DATE_ELEMENTS:
+        value = elements.get(element_id, "")
+        if _is_year_first_date(value):
+            warnings.append(
+                f"{element_id} is encoded as YYYYMMDD; the AAMVA date format is MMDDCCYY"
+            )
+    return ComparisonReport(tuple(comparisons), tuple(dict.fromkeys(warnings)))
+
+
+def _inspect_legacy_payload(text: str, match: re.Match[str]) -> BarcodeSnapshot:
+    iin = match.group("iin")
+    file_type = match.group("file_type")
+    offset = int(match.group("offset"))
+    length = int(match.group("length"))
+    warnings = [
+        f"non-standard barcode header: file type is {file_type!r}, expected 'ANSI '",
+        "non-standard barcode header: standard 2-digit subfile-entry count is absent",
+    ]
+    record_separator = match.group("record_separator")
+    if record_separator != "\x1e":
+        warnings.append(
+            f"non-standard record separator: 0x{ord(record_separator):02X}, expected 0x1E"
+        )
+    if offset + length > len(text):
+        warnings.append(
+            f"DL designator points at bytes {offset}:{offset + length}, "
+            f"outside the {len(text)}-byte payload"
+        )
+    if offset > len(text):
+        body = ""
+    else:
+        body = text[offset : min(offset + length, len(text))]
+    elements: list[tuple[str, str]] = []
+    for line in body.split("\n"):
+        line = line.rstrip("\r")
+        if not line:
+            continue
+        element_match = _ELEMENT.match(line)
+        if element_match is None:
+            warnings.append(f"could not parse barcode data line {line!r}")
+            continue
+        elements.append((element_match.group(1), element_match.group(2)))
+    if not elements:
+        raise AamvaError("non-standard barcode header found, but no data elements were recoverable")
+    return BarcodeSnapshot(
+        iin=iin,
+        file_type=file_type,
+        elements=tuple(elements),
+        warnings=tuple(warnings),
+        standard_format=False,
+    )
+
+
+def _canonical_barcode_fields(barcode: BarcodeSnapshot) -> dict[str, str]:
+    elements = dict(barcode.elements)
+    fields = {
+        field: elements[element_ids[0]]
+        for field, element_ids in _FIELD_ELEMENTS.items()
+        if elements.get(element_ids[0])
+    }
+    for element_id, field in _DATE_ELEMENTS.items():
+        if elements.get(element_id):
+            fields[field] = elements[element_id]
+    if elements.get("DAA"):
+        fields["full_name"] = elements["DAA"]
+    else:
+        name_parts = [
+            elements[element_id]
+            for element_id in ("DAC", "DAD", "DCS")
+            if elements.get(element_id)
+        ]
+        if name_parts:
+            fields["full_name"] = " ".join(name_parts)
+    return fields
+
+
+def _comparison_status(field: str, front: str | None, back: str | None) -> str:
+    if not front or not back:
+        return "unavailable"
+    normalized_front = _normalize(field, front)
+    normalized_back = _normalize(field, back)
+    if normalized_front == normalized_back:
+        return "match"
+    if field == "postal_code":
+        if normalized_front[:5] == normalized_back[:5] and len(normalized_front) >= 5:
+            return "partial_match"
+    if field == "license_number":
+        if _missing_one_leading_letter(normalized_front, normalized_back):
+            return "partial_match"
+    return "mismatch"
+
+
+def _normalize(field: str, value: str) -> str:
+    if field in _DATE_ELEMENTS.values():
+        return _normalize_date(value)
+    if field == "state":
+        return _STATE_CODES.get(value.strip().casefold(), _compact(value))
+    if field == "height":
+        match = re.search(r"(\d)\s*['’]\s*[- ]?\s*(\d{1,2})", value)
+        if match:
+            return f"{match.group(1)}{int(match.group(2)):02d}"
+    return _compact(value)
+
+
+def _normalize_date(value: str) -> str:
+    digits = re.sub(r"\D", "", value)
+    if len(digits) != 8:
+        return _compact(value)
+    if digits[:2] in {"19", "20"}:
+        year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
+    else:
+        month, day, year = int(digits[:2]), int(digits[2:4]), int(digits[4:8])
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return digits
+
+
+def _is_year_first_date(value: str) -> bool:
+    digits = re.sub(r"\D", "", value)
+    return len(digits) == 8 and digits[:2] in {"19", "20"}
+
+
+def _missing_one_leading_letter(front: str, back: str) -> bool:
+    return (
+        len(front) == len(back) + 1
+        and front[0].isalpha()
+        and front[1:] == back
+    ) or (
+        len(back) == len(front) + 1
+        and back[0].isalpha()
+        and back[1:] == front
+    )
+
+
+def _compact(value: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", value.upper())
+
+
+def _clean(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(value.split())
+    return cleaned or None
+
+
+def _payload_text(payload: str | bytes) -> str:
+    return payload.decode("iso-8859-1") if isinstance(payload, bytes) else payload
