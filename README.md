@@ -33,14 +33,18 @@ python -m aamva_pdf417 generate --sample --output sample.png
 python -m aamva_pdf417 decode sample.png
 python -m aamva_pdf417 decode card-back.jpg
 python -m aamva_pdf417 compare --front card-front.jpg --back card-back.jpg
+python -m aamva_pdf417 decode document.pdf
+python -m aamva_pdf417 compare --front document.pdf --back document.pdf
 ```
 
 `inspect` prints warnings and still exits 0. `inspect --strict` exits 1 when any warning is present. The built-in sample has warnings, so strict mode fails on it on purpose.
 
 A matching round trip means the image still holds the same string. It does not say anything about a physical card.
 
-`decode` can also read PDF417 symbols in photos; it retries with ZXing and
-small image rotations when the original decoder cannot find the symbol.
+`decode` can also read PDF417 symbols in photos; it retries with ZXing,
+small image rotations, and crops likely AAMVA barcode regions when the symbol
+is small within a larger photo.
+PDF files are rendered locally, and each page is tried for the barcode or front fields.
 `compare` performs local Tesseract OCR on the front image, decodes the back
 barcode, compares the fields it can read, and prints JSON with OCR confidence
 and data-format warnings. Statuses are `match`, `mismatch`, `partial_match`,

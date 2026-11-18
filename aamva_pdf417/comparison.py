@@ -29,6 +29,7 @@ _FIELD_ELEMENTS = {
     "height": ("DAU",),
     "eye_color": ("DAY",),
     "hair_color": ("DAZ",),
+    "weight": ("DAW",),
 }
 _STATE_CODES = {
     issuer.name.casefold(): issuer.abbreviation.upper()
@@ -116,6 +117,7 @@ def compare_front_fields(
         "height",
         "eye_color",
         "hair_color",
+        "weight",
     ):
         front = _clean(front_fields.get(field))
         back = _clean(barcode_fields.get(field))
@@ -255,6 +257,11 @@ def _comparison_status(field: str, front: str | None, back: str | None) -> str:
     normalized_back = _normalize(field, back)
     if normalized_front == normalized_back:
         return "match"
+    if field == "street":
+        if _missing_one_leading_digit(normalized_front, normalized_back):
+            return "partial_match"
+    if field == "city" and _is_partial_word_sequence(front, back):
+        return "partial_match"
     if field == "postal_code":
         if normalized_front[:5] == normalized_back[:5] and len(normalized_front) >= 5:
             return "partial_match"
@@ -272,7 +279,32 @@ def _normalize(field: str, value: str) -> str:
     if field == "height":
         match = re.search(r"(\d)\s*['’]\s*[- ]?\s*(\d{1,2})", value)
         if match:
-            return f"{match.group(1)}{int(match.group(2)):02d}"
+            return str(int(match.group(1)) * 12 + int(match.group(2)))
+        match = re.search(r"(\d{2,3})\s*(?:IN|INCH|INCHES)?", value, re.IGNORECASE)
+        if match:
+            return str(int(match.group(1)))
+    if field == "sex":
+        normalized = _compact(value)
+        return {
+            "1": "M",
+            "M": "M",
+            "MALE": "M",
+            "2": "F",
+            "F": "F",
+            "FEMALE": "F",
+            "9": "X",
+            "X": "X",
+        }.get(normalized, normalized)
+    if field == "weight":
+        match = re.search(r"\d+", value)
+        if match:
+            return str(int(match.group(0)))
+    if field == "postal_code":
+        digits = re.sub(r"\D", "", value)
+        if len(digits) == 9:
+            return f"{digits[:5]}-{digits[5:]}"
+        if len(digits) == 5:
+            return digits
     return _compact(value)
 
 
@@ -304,6 +336,28 @@ def _missing_one_leading_letter(front: str, back: str) -> bool:
         len(back) == len(front) + 1
         and back[0].isalpha()
         and back[1:] == front
+    )
+
+
+def _missing_one_leading_digit(front: str, back: str) -> bool:
+    if len(front) == len(back) + 1 and front[0].isdigit():
+        return front[1:] == back
+    if len(back) == len(front) + 1 and back[0].isdigit():
+        return back[1:] == front
+    return False
+
+
+def _is_partial_word_sequence(front: str, back: str) -> bool:
+    front_words, back_words = (
+        re.sub(r"[^A-Z0-9 ]", " ", value.upper()).split()
+        for value in (front, back)
+    )
+    shorter, longer = sorted((front_words, back_words), key=len)
+    if not shorter or len("".join(shorter)) < 4:
+        return False
+    return any(
+        longer[index : index + len(shorter)] == shorter
+        for index in range(len(longer) - len(shorter) + 1)
     )
 
 
