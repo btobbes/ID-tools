@@ -3,6 +3,8 @@ import io
 from PIL import Image
 from pdf417decoder import PDF417Decoder
 
+import aamva_pdf417.barcode as barcode_module
+import aamva_pdf417.document as document_module
 from aamva_pdf417.aamva import build_payload
 from aamva_pdf417.barcode import (
     DEFAULT_COLUMNS,
@@ -115,6 +117,68 @@ def test_blank_image_has_no_barcode(tmp_path):
         assert "no PDF417" in str(exc)
     else:
         raise AssertionError("expected DecodeError")
+
+
+def test_pdf_input_renders_pages_and_decodes_barcode(tmp_path, monkeypatch):
+    source = tmp_path / "card.pdf"
+    source.touch()
+    image = tmp_path / "page.png"
+    generate_barcode("PDF PAGE TEST", image)
+    monkeypatch.setattr(
+        document_module,
+        "render_pdf_pages",
+        lambda pdf_path, output_dir, dpi=300: (image,),
+    )
+
+    assert decode_barcode(source) == "PDF PAGE TEST"
+
+
+def test_rotated_photo_uses_zxing_fallback(tmp_path, monkeypatch):
+    source = tmp_path / "source.png"
+    photo = tmp_path / "photo.png"
+    generate_barcode("PHOTO TEST", source)
+    with Image.open(source) as barcode:
+        canvas = Image.new("RGB", (barcode.width + 80, barcode.height + 80), "white")
+        canvas.paste(barcode, (40, 40))
+    canvas.rotate(-4, resample=Image.Resampling.BICUBIC).save(photo)
+
+    class NoBarcodeFound:
+        def __init__(self, image):
+            pass
+
+        def decode(self):
+            return 0
+
+    monkeypatch.setattr(barcode_module, "PDF417Decoder", NoBarcodeFound)
+    assert decode_barcode(photo) == "PHOTO TEST"
+
+
+def test_combined_photo_crops_and_decodes_aamva_barcode(tmp_path, monkeypatch):
+    payload = build_payload(
+        iin="636025",
+        aamva_version=10,
+        jurisdiction_version=1,
+        elements=(("DAQ", "TEST123"), ("DAJ", "MA")),
+    )
+    barcode_path = tmp_path / "barcode.png"
+    photo_path = tmp_path / "combined.png"
+    generate_barcode(payload, barcode_path)
+    with Image.open(barcode_path) as barcode:
+        barcode.thumbnail((420, 120), Image.Resampling.LANCZOS)
+        photo = Image.new("RGB", (768, 1024), "white")
+        photo.paste(barcode, (220, 590))
+        photo.save(photo_path)
+
+    decode_single_image = barcode_module._decode_single_image
+
+    def fail_on_full_photo(image):
+        if image.size == (768, 1024):
+            raise DecodeError("no PDF417 barcode found")
+        return decode_single_image(image)
+
+    monkeypatch.setattr(barcode_module, "_decode_single_image", fail_on_full_photo)
+
+    assert decode_barcode(photo_path) == payload
 
 
 def test_crop_box_decodes_a_barcode_in_a_larger_image(tmp_path):

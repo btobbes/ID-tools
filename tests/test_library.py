@@ -200,6 +200,21 @@ def test_crop_box_extracts_and_reads_a_barcode_from_a_larger_picture(tmp_path):
     )
 
 
+def test_read_barcode_data_returns_structured_payload(tmp_path):
+    payload = build_payload(
+        iin="636049",
+        aamva_version=10,
+        jurisdiction_version=2,
+        elements=(("DAQ", "TEST123"), ("DAJ", "NV")),
+    )
+    image = create_barcode_from_text(payload, tmp_path / "barcode.png")
+
+    record = read_barcode_data(image)
+
+    assert record.elements == (("DAQ", "TEST123"), ("DAJ", "NV"))
+    assert record.warnings == ()
+
+
 def test_exercise_requires_five_images(tmp_path):
     with pytest.raises(ValueError, match="5"):
         exercise_functions([tmp_path / "only.png"], tmp_path / "out")

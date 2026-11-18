@@ -27,6 +27,8 @@ demonstrations only; do not use it to alter real identity documents.
 | Extract a user-selected crop from an image | Implemented with an explicit crop box |
 | Automatically find and save a barcode crop | Not implemented |
 | Place a barcode onto a synthetic/demo image | Implemented |
+| Compare front-side OCR fields with the decoded barcode | Implemented (local Tesseract OCR, advisory) |
+| Read PDF input for `decode` and `compare` | Implemented (pages rendered locally) |
 
 `read_barcode_data` is implemented: it decodes an image and parses the result
 as an AAMVA record. Reading and extraction can process an explicitly selected
@@ -50,6 +52,13 @@ relatively large. On headless Linux systems, importing OpenCV may fail if the
 system library `libGL.so.1` is missing. No editable install is required; run
 the module and tests from the repository root.
 
+Front-side OCR (the `compare` command) also needs the Tesseract executable. On
+Debian or Ubuntu, install it with:
+
+```bash
+sudo apt-get install tesseract-ocr
+```
+
 ## Quick start
 
 ```bash
@@ -64,6 +73,14 @@ python -m aamva_pdf417 generate --sample --output sample.png
 
 # Decode a barcode image (prints a Python repr so control characters are visible)
 python -m aamva_pdf417 decode sample.png
+
+# Decode a photo of the back of a card, or each page of a PDF
+python -m aamva_pdf417 decode card-back.jpg
+python -m aamva_pdf417 decode document.pdf
+
+# OCR the front locally and compare it with the decoded back (prints JSON)
+python -m aamva_pdf417 compare --front card-front.jpg --back card-back.jpg
+python -m aamva_pdf417 compare --front document.pdf --back document.pdf
 
 # Inspect the built-in payload
 python -m aamva_pdf417 inspect
@@ -88,11 +105,17 @@ arguments.
 - `decode IMAGE [--crop-box LEFT TOP RIGHT BOTTOM] [--raw]` decodes the first
   PDF417 symbol. Use `--crop-box` when the symbol is inside a larger image and
   decoding the whole image does not work. Without a box the decoder tries
-  fallback readers and overlapping regions, but is not guaranteed to find a
-  symbol. Coordinates are pixels from the
-  image's top-left; right and bottom are exclusive. By default the command
-  prints a Python representation of the text; `--raw` writes ISO-8859-1 bytes
-  to standard output.
+  fallback readers, overlapping regions, small rotations, and detected likely
+  barcode regions, but is not guaranteed to find a symbol. Coordinates are
+  pixels from the image's top-left; right and bottom are exclusive. `IMAGE`
+  may also be a PDF; its pages are rendered locally and each page is tried.
+  By default the command prints a Python representation of the text; `--raw`
+  writes ISO-8859-1 bytes to standard output.
+- `compare --front PATH --back PATH` runs local Tesseract OCR on the front,
+  decodes the barcode on the back, compares the fields it can read, and
+  prints JSON. Either path may be an image or a PDF, and the same path can be
+  passed for both when one photo or document shows both sides. See
+  "Comparing printed and encoded fields" below.
 - `inspect [--sample | --input PATH] [--strict]` parses and prints a payload
   report. With no source option, it inspects the built-in sample. Input files
   are read as ISO-8859-1.
@@ -120,6 +143,15 @@ so `inspect --strict` is expected to fail for that sample.
   containing a DL subfile, plus `print_fields` for displaying its results.
 - `aamva_pdf417.iin` contains the issuer table and
   `jurisdiction_for_iin` lookup.
+- `aamva_pdf417.comparison` provides `compare_front_fields`, which compares
+  OCR-read front fields with decoded barcode elements and reports format
+  warnings, and `inspect_barcode_payload`, which reads a decoded payload for
+  comparison (including one older, non-standard header).
+- `aamva_pdf417.front_ocr` provides `read_front_details`, which runs local
+  Tesseract OCR on a front-side image, and raises `OcrError` when OCR cannot
+  run.
+- `aamva_pdf417.document` provides `render_pdf_pages`, which renders PDF pages
+  to images locally with pymupdf.
 
 Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads the decoder
 and OpenCV. The package's `__init__` does not import these modules.
@@ -215,6 +247,27 @@ for comparison in compare_elements(record, expected):
 The crop and expected values above are examples; replace them with values for
 the paired images.
 
+`compare_elements` is the exact comparison. The `compare` command (and
+`compare_front_fields` in Python) is the OCR-based one: it performs local
+Tesseract OCR on the front image, decodes the back barcode, compares the
+fields it can read with normalization, and prints JSON with OCR confidence and
+data-format warnings. Statuses are `match`, `mismatch`, `partial_match`,
+`low_confidence`, and `unavailable`; OCR confidence below 40 is marked for
+review. If one photo contains both sides, pass the same path for `--front` and
+`--back`. PDF files are rendered locally, and each page is tried for the
+barcode or front fields. OCR runs locally; images are not uploaded. A field
+marked unavailable needs manual review.
+
+For wide side-by-side scans, front OCR evaluates each half separately and can
+make a focused read around a detected DOB label. Sex, height, and weight values
+are normalized when compared (for example, `2` and `F`, or `064 IN` and
+`5'-04"`).
+
+The comparison reader recognizes one older, non-standard barcode header to
+recover fields for comparison. It does not change `parse_payload`'s strict
+standard checks. OCR and field matches are advisory; they do not establish
+that an ID is genuine.
+
 ## Built-in sample
 
 `SAMPLE_PAYLOAD` is retained as a byte-exact development fixture. Its header
@@ -228,9 +281,12 @@ payload.
 The issuer table is based on AAMVA's published
 [Issuer Identification Numbers list](https://www.aamva.org/identity/issuer-identification-numbers-(iin)).
 
-`decode` tries a second reader and searches overlapping parts of a larger
-picture when the first reader finds no symbol. This is best-effort: it does
-not rebuild bars that are no longer there, and a failed decode must not be
+With no crop box, `decode` tries the primary reader, a retry with added white
+padding, zxing-cpp, a 2x enlargement for small pictures, overlapping tiles of
+larger pictures, small rotations (up to eight degrees), and finally crops of
+detected likely AAMVA barcode regions. A result from a detected region is
+accepted only if its text looks like an AAMVA payload. All of this is
+best-effort: it does not rebuild bars that are no longer there, and a failed decode must not be
 replaced with inferred or previously decoded data.
 
 The demo script writes a synthetic AAMVA PDF417 barcode and a clearly labeled

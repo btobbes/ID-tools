@@ -8,9 +8,12 @@ A matching round trip means the PNG still holds the same string. It says nothing
 
 ## Layout
 
-- `aamva_pdf417/library.py` is the processing-step list. Create, verify, and read call into `barcode.py`. Extraction accepts an explicit crop box. Image insertion is only for synthetic/demo images. `exercise_functions` runs every step on five images.
-- `aamva_pdf417/barcode.py` encodes and decodes PNGs.
+- `aamva_pdf417/library.py` is the processing-step list. Create, verify, and read call into `barcode.py` and `aamva.py`. Extraction accepts an explicit crop box. Image insertion is only for synthetic/demo images. `exercise_functions` runs every step on five images.
+- `aamva_pdf417/barcode.py` encodes PDF417 images and decodes symbols from images, photos, or PDF pages.
 - `aamva_pdf417/aamva.py` parses and builds payload strings.
+- `aamva_pdf417/comparison.py` compares front fields to decoded barcode elements and reports format warnings.
+- `aamva_pdf417/front_ocr.py` runs local Tesseract OCR on front-side images.
+- `aamva_pdf417/document.py` renders PDF pages to images locally with pymupdf (`render_pdf_pages`).
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
 - `aamva_pdf417/sample_data.py` holds the byte-exact fixture from the original script.
 - `aamva_pdf417/__main__.py` is the command line.
@@ -18,7 +21,7 @@ A matching round trip means the PNG still holds the same string. It says nothing
 - `requirements.txt` pins the versions the tests ran against.
 - `README.md` is the short human overview.
 
-Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder`. The package `__init__` does not import those modules.
+Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder` and ZXing-C++. The package `__init__` does not import those modules.
 
 ## Setup and commands
 
@@ -34,8 +37,12 @@ python -m aamva_pdf417 inspect
 python -m aamva_pdf417 generate --sample --output sample.png
 python -m aamva_pdf417 decode sample.png
 python -m aamva_pdf417 decode card.png --crop-box 100 100 500 300
+python -m aamva_pdf417 compare --front front.jpg --back back.jpg
 python -m aamva_pdf417 inspect --input payload.txt --strict
 ```
+
+The `compare` command also requires the Tesseract executable. On Debian or
+Ubuntu, install it with `sudo apt-get install tesseract-ocr`.
 
 `python -m aamva_pdf417` works from the repo root because that directory is on `sys.path`. `pytest` adds it too, via `pyproject.toml`. There is no editable install.
 
@@ -60,12 +67,34 @@ These names are the library surface. Keep them stable.
 `verify_barcode_image(image_path, original_data, regenerate=True) -> bool` is implemented. It calls `verify_barcode`.
 
 `read_barcode_data(image_path, *, box=None) -> AamvaRecord` is implemented. It calls `decode_barcode` (optionally on the selected crop), then `parse_payload`. `DecodeError` means no symbol was read. `AamvaError` means the text is not an AAMVA payload. Do not replace this with a call that returns the raw string.
+Use `comparison.inspect_barcode_payload` when a comparison report needs to recover fields from its narrowly supported non-standard legacy header; do not weaken `parse_payload`.
 
 `extract_barcode_image(picture_path, output_path, *, box=None) -> Path` saves the selected crop as PNG when `box=(left, top, right, bottom)` is supplied. Right and bottom are exclusive pixel coordinates. Omitting `box` raises `LibraryPlaceholder`; automatic localization is not implemented.
 
 `insert_barcode_into_image(base_image, barcode_image, output_path, box=None) -> Path` is implemented for synthetic/demo images only. It centers the barcode at native size when no box is supplied, or resizes it to `(left, top, right, bottom)` on the base image. Do not use it to alter real identity documents.
 
 `exercise_functions(images, output_dir, payload=SAMPLE_PAYLOAD) -> tuple[ExerciseStep, ...]` requires exactly five image paths (`EXERCISE_IMAGE_COUNT`). For each path it calls the five steps above, in the order listed in `LIBRARY_STEPS`. Create and verify use `payload` and write `image-<n>-barcode.png` under `output_dir`; read parses that generated barcode. Extract and insert receive the picture path. Since the exercise does not supply an extraction box, extract reports `placeholder`. Insertion is exercised only with synthetic/demo backgrounds. `LibraryPlaceholder` is caught and stored as `status="placeholder"`. Other exceptions are stored as `status="error"`. The rest of that image's steps still run.
+
+## Comparing front and back
+
+`python -m aamva_pdf417 compare --front front.jpg --back back.jpg` runs local
+Tesseract OCR on the front, decodes the PDF417 barcode on the back, and emits a
+JSON field-by-field comparison with OCR confidence and format warnings. A
+single photo containing both sides can be passed for both arguments. Either
+argument may be a PDF; its pages are rendered locally with pymupdf and each
+page is tried. Tesseract requires the Python package in `requirements.txt` and
+the system executable (`tesseract-ocr` on Debian/Ubuntu). Comparison statuses
+are `match`, `mismatch`, `partial_match`, `low_confidence`, and `unavailable`;
+confidence below 40 is flagged for review. This command (and
+`comparison.compare_front_fields`) normalizes values such as sex, height, and
+weight before comparing; `compare_elements` is the exact comparison and does
+no OCR or normalization.
+
+`aamva_pdf417.comparison.inspect_barcode_payload` can recover fields from a
+narrowly recognized older, non-standard header for comparison, but never
+rewrites or relaxes `parse_payload`. Treat OCR and matches as review aids only:
+they are not an authenticity verdict. The project does not validate document
+signatures or determine whether a physical card is genuine.
 
 ## Barcode API
 
@@ -87,7 +116,7 @@ Those defaults are the original script. They are not a card layout. When generat
 
 The California card measured here (IIN `636014`) is 13 data columns, error-correction level 5, and a row height of about 1.9 modules, so `ratio=2`. That symbol has 34 rows. Level 5 is 64 error-correction codewords, about 14% of those 442 codewords. This is a measurement of that card, not a published California specification. Record another jurisdiction from its own symbol or from a cited specification. Do not copy the California numbers onto a different issuer.
 
-`decode_barcode` returns the first symbol when an image contains more than one. With no crop box, it tries `pdf417decoder` on the opened file, then that reader again after a white quiet zone is added, then `zxing-cpp` on the picture, on a 2x nearest-neighbor enlargement when the picture is small, and on overlapping crops when the picture is large. A caller-supplied crop box limits the reader to that region. The clean PNGs from `render_image` hit the first attempt. Call this function instead of writing another decoder.
+`decode_barcode` returns the first symbol when an image contains more than one. With no crop box, it tries `pdf417decoder` on the opened file, then that reader again after a white quiet zone is added, then `zxing-cpp` on the picture, on a 2x nearest-neighbor enlargement when the picture is small, and on overlapping crops when the picture is large, then rotations of up to eight degrees, and finally crops of detected likely AAMVA barcode regions. A result from a detected region is accepted only if the text looks like an AAMVA payload. For a PDF, each rendered page is tried. A caller-supplied crop box limits the reader to that region. All of this is best-effort and does not guarantee success on blurred or obscured symbols. The clean PNGs from `render_image` hit the first attempt. Call this function instead of writing another decoder.
 
 A decoded string is the symbol text. It does not mean a physical card is genuine, and it does not mean damaged codewords were reconstructed. Level 4 has 32 error-correction codewords and can repair about 16 misread ones, or 32 whose positions are already known. Level 5 has 64. If the narrow bars are smeared, stop. A chunk can look as sharp as its neighbor and still be one module off, because the data is the bar width and a 1-module bar is only a few pixels. Do not guess the missing text.
 
@@ -157,12 +186,12 @@ Element names in `ELEMENT_NAMES` are the ones this code prints. Add an id only w
 
 `SAMPLE_PAYLOAD` is the original development string. Do not rewrap it, change its escapes, or repair the header unless the task is to replace the fixture. Tests lock the first 31 bytes, the element list, and the warning list.
 
-It is 304 bytes. The separators are the standard ones. The header says IIN `636001`, AAMVA version `01`, jurisdiction version `00`, and 2 subfile designators. One designator is present: `DL`, offset 41, length 278. `41 + 278` is 319, past the end of the file. The element text starts at byte 31, right after that designator, and the subfile has no closing CR. `DAJ` is `NV`, which is Nevada, while the IIN is New York.
+It is 300 bytes. The separators are the standard ones. The header says IIN `636001`, AAMVA version `01`, jurisdiction version `00`, and 2 subfile designators. One designator is present: `DL`, offset 41, length 278. `41 + 278` is 319, past the end of the file. The element text starts at byte 31, right after that designator, and the subfile has no closing CR. `DAJ` is `NV`, which is Nevada, while the IIN is New York.
 
 `parse_payload` returns the elements and these warnings, in this order:
 
 1. `header declares 2 subfile designators, parsed 1`
-2. `DL designator points at bytes 41:319, which is outside the 304-byte payload`
+2. `DL designator points at bytes 41:319, which is outside the 300-byte payload`
 3. `no subfile fit the designators; recovered a DL subfile by scanning at byte 31`
 4. `DL subfile does not end with the segment terminator`
 5. `IIN 636001 is New York (NY) but DAJ is NV`
