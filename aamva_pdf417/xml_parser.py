@@ -14,6 +14,7 @@ REQUIRED_FIELDS = {
     "DAY": "Eye color",
     "DAU": "Height",
     "DAG": "Street",
+    "DAI": "City",
     "DAJ": "State",
     "DAK": "ZIP code",
     "DAQ": "License number",

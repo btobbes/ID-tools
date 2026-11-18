@@ -3,7 +3,10 @@
 Defaults match the script this repo started from: 6 data columns,
 error-correction level 3, scale 4, ratio 3, padding 20. Level 3 is
 also the minimum in the AAMVA card design standard. These settings
-are what the tests decode. They are not a print size or a symbol grade.
+are what the tests decode. They are not a print size, a symbol grade,
+or a jurisdiction's card layout. A barcode for a card uses that card's
+column count, error-correction level, and row-height ratio, or the
+settings recorded for its issuer. See AGENTS.md.
 
 Text is encoded and decoded as ISO-8859-1, the character set AAMVA
 specifies. ``pdf417decoder`` returns that decoding by default.
@@ -16,7 +19,6 @@ from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
-import zxingcpp
 from PIL import Image, ImageFilter, ImageOps
 from pdf417decoder import PDF417Decoder
 from pdf417gen import encode, render_image
@@ -83,39 +85,172 @@ def generate_barcode(
     return path
 
 
-def decode_barcode(image_path: str | Path) -> str:
-    """Return the text of the first PDF417 symbol in an image or photo.
+def decode_barcode(
+    image_path: str | Path,
+    *,
+    box: tuple[int, int, int, int] | None = None,
+) -> str:
+    """Return the text of the first PDF417 symbol in an image, photo, or PDF.
 
-    The original decoder is used first for clean symbols. ZXing is used as a
-    fallback, including small image rotations for photographed symbols. If
-    the full photo fails, likely AAMVA barcode regions are cropped and enlarged.
+    pdf417decoder reads the picture first. That is the path the tests use.
+    If it finds nothing, it is tried again after a white quiet zone is
+    added. zxing-cpp then reads the picture, a 2x nearest-neighbor
+    enlargement when the picture is small, and overlapping crops when
+    the picture is large. After that zxing-cpp is retried on small
+    rotations for photographed symbols. If all of that fails and no
+    ``box`` was given, likely AAMVA barcode regions are cropped, enlarged,
+    and tried; a region is accepted only when its text looks like an AAMVA
+    payload. A symbol whose narrow bars are smeared still raises
+    ``DecodeError``. The text is not repaired.
+
+    ``box`` optionally limits decoding to a pixel region expressed as
+    ``(left, top, right, bottom)``. The right and bottom edges are exclusive.
+    Coordinates refer to the stored pixels, as in ``extract_barcode_image``.
+    Without a box the picture is first turned upright using its EXIF
+    orientation. For a PDF, every page is rendered and tried in order, and
+    ``box`` applies to each rendered page.
     """
     path = Path(image_path)
     if not path.is_file():
         raise DecodeError(f"image not found: {path}")
+    if path.suffix.casefold() == ".pdf":
+        return _decode_pdf(path, box)
     try:
-        if path.suffix.casefold() == ".pdf":
-            return _decode_pdf(path)
         with Image.open(path) as image:
-            prepared = ImageOps.exif_transpose(image).convert("RGB")
-            try:
-                return _decode_single_image(prepared)
-            except DecodeError as full_image_error:
-                for candidate in _aamva_barcode_regions(prepared):
-                    try:
-                        decoded = _decode_single_image(candidate)
-                    except DecodeError:
-                        continue
-                    if _looks_like_aamva_payload(decoded):
-                        return decoded
-                raise full_image_error
-    except DecodeError:
-        raise
-    except Exception as exc:
+            if box is None:
+                prepared = ImageOps.exif_transpose(image).convert("RGB")
+            else:
+                prepared = _crop_image(image.convert("RGB"), box)
+    except ValueError as exc:
+        raise DecodeError(str(exc)) from exc
+    except OSError as exc:
         raise DecodeError(f"failed to decode {path}: {exc}") from exc
 
+    try:
+        return _decode_single_image(prepared)
+    except DecodeError:
+        if box is not None:
+            raise
+        for candidate in _candidate_regions(prepared):
+            try:
+                decoded = _decode_single_image(candidate)
+            except DecodeError:
+                continue
+            if _looks_like_aamva_payload(decoded):
+                return decoded
+        raise
 
-def _decode_pdf(path: Path) -> str:
+
+def _first_payload(image: Image.Image) -> str | None:
+    text = _pdf417decoder_text(image)
+    if text is not None:
+        return text
+
+    padded = ImageOps.expand(image, border=DEFAULT_PADDING, fill=(255, 255, 255))
+    text = _pdf417decoder_text(padded)
+    if text is not None:
+        return text
+
+    text = _zxing_text(image)
+    if text is not None:
+        return text
+    text = _zxing_text(padded)
+    if text is not None:
+        return text
+
+    shorter, longer = sorted(image.size)
+    if longer <= 1200 and shorter <= 500:
+        enlarged = image.resize((image.width * 2, image.height * 2), Image.Resampling.NEAREST)
+        text = _zxing_text(enlarged)
+        if text is not None:
+            return text
+
+    for tile in _search_tiles(image):
+        text = _zxing_text(tile)
+        if text is not None:
+            return text
+    return None
+
+
+def _pdf417decoder_text(image: Image.Image) -> str | None:
+    try:
+        decoder = PDF417Decoder(image)
+        if decoder.decode() <= 0:
+            return None
+        return decoder.barcode_data_index_to_string(0)
+    except Exception:
+        return None
+
+
+def _zxing_text(image: Image.Image) -> str | None:
+    try:
+        import zxingcpp
+    except ImportError:
+        return None
+    try:
+        results = zxingcpp.read_barcodes(
+            image,
+            formats=zxingcpp.BarcodeFormat.PDF417,
+            try_rotate=True,
+            try_downscale=True,
+            try_invert=True,
+        )
+    except Exception:
+        return None
+    for result in results:
+        raw = result.bytes
+        if not raw:
+            continue
+        return bytes(raw).decode(BARCODE_ENCODING)
+    return None
+
+
+def _search_tiles(image: Image.Image) -> list[Image.Image]:
+    """Overlapping crops for a symbol sitting in a larger picture.
+
+    A full card picture can keep zxing-cpp from locking onto a soft
+    PDF417. The same reader then finds it in the lower part of the card.
+    """
+    width, height = image.size
+    if width < 600 and height < 450:
+        return []
+    boxes = (
+        (0, 0, int(width * 0.72), int(height * 0.72)),
+        (int(width * 0.28), 0, width, int(height * 0.72)),
+        (0, int(height * 0.28), int(width * 0.72), height),
+        (int(width * 0.28), int(height * 0.28), width, height),
+        (0, int(height * 0.45), width, height),
+    )
+    tiles: list[Image.Image] = []
+    for left, top, right, bottom in boxes:
+        if right - left < 40 or bottom - top < 40:
+            continue
+        tiles.append(image.crop((left, top, right, bottom)))
+    return tiles
+
+
+def _crop_image(
+    image: Image.Image,
+    box: tuple[int, int, int, int],
+) -> Image.Image:
+    if (
+        not isinstance(box, tuple)
+        or len(box) != 4
+        or any(type(coordinate) is not int for coordinate in box)
+    ):
+        raise ValueError("crop box must contain four integer pixel coordinates")
+
+    left, top, right, bottom = box
+    width, height = image.size
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError(
+            f"crop box {box!r} must be a non-empty region within "
+            f"image bounds {width}x{height}"
+        )
+    return image.crop(box)
+
+
+def _decode_pdf(path: Path, box: tuple[int, int, int, int] | None = None) -> str:
     try:
         from aamva_pdf417.document import render_pdf_pages
     except ImportError as exc:
@@ -123,24 +258,34 @@ def _decode_pdf(path: Path) -> str:
             "PDF input requires pymupdf; install project requirements"
         ) from exc
     with TemporaryDirectory() as temporary:
-        pages = render_pdf_pages(path, Path(temporary), dpi=200)
+        try:
+            pages = render_pdf_pages(path, Path(temporary), dpi=200)
+        except DecodeError:
+            raise
+        except Exception as exc:
+            raise DecodeError(f"failed to decode {path}: {exc}") from exc
         for page in pages:
             try:
-                return decode_barcode(page)
+                return decode_barcode(page, box=box)
             except DecodeError:
                 continue
     raise DecodeError("no PDF417 barcode found")
 
 
 def _decode_single_image(image: Image.Image) -> str:
-    decoder = PDF417Decoder(image)
-    count = decoder.decode()
-    if count > 0:
-        return decoder.barcode_data_index_to_string(0)
-    decoded = _decode_with_zxing(image)
-    if decoded is not None:
-        return decoded
-    raise DecodeError("no PDF417 barcode found")
+    decoded = _first_payload(image)
+    if decoded is None:
+        decoded = _decode_with_zxing(image)
+    if decoded is None:
+        raise DecodeError("no PDF417 barcode found")
+    return decoded
+
+
+def _candidate_regions(image: Image.Image) -> tuple[Image.Image, ...]:
+    try:
+        return _aamva_barcode_regions(image)
+    except Exception:
+        return ()
 
 
 def _aamva_barcode_regions(image: Image.Image) -> tuple[Image.Image, ...]:
@@ -246,6 +391,10 @@ def _looks_like_aamva_payload(data: str) -> bool:
 
 
 def _decode_with_zxing(image: Image.Image) -> str | None:
+    try:
+        import zxingcpp
+    except ImportError:
+        return None
     angles = (0, *(angle for degrees in range(1, 9) for angle in (-degrees, degrees)))
     scales = (1.0, 1.5, 0.75)
     for scale in scales:
@@ -267,12 +416,16 @@ def _decode_with_zxing(image: Image.Image) -> str | None:
                     fillcolor="white",
                 )
             )
-            results = zxingcpp.read_barcodes(
-                candidate,
-                formats=zxingcpp.BarcodeFormat.PDF417,
-            )
-            if results:
-                return bytes(results[0].bytes).decode(BARCODE_ENCODING)
+            try:
+                results = zxingcpp.read_barcodes(
+                    candidate,
+                    formats=zxingcpp.BarcodeFormat.PDF417,
+                )
+            except Exception:
+                return None
+            for result in results:
+                if result.bytes:
+                    return bytes(result.bytes).decode(BARCODE_ENCODING)
     return None
 
 

@@ -1,5 +1,8 @@
+from PIL import Image
+
 from aamva_pdf417.__main__ import main
 from aamva_pdf417.aamva import build_payload
+from aamva_pdf417.barcode import generate_barcode
 from aamva_pdf417.sample_data import SAMPLE_PAYLOAD
 
 
@@ -33,6 +36,30 @@ def test_decode_raw_writes_bytes(tmp_path, capsys):
     assert main(["decode", str(output), "--raw"]) == 0
     captured = capsys.readouterr()
     assert captured.out == "HELLO"
+
+
+def test_decode_command_accepts_a_crop_box(tmp_path, capsys):
+    barcode_path = generate_barcode("CROP123", tmp_path / "barcode.png")
+    with Image.open(barcode_path) as barcode:
+        left, top = 20, 15
+        box = (left, top, left + barcode.width, top + barcode.height)
+        picture = Image.new("RGB", (box[2] + 20, box[3] + 20), "gray")
+        picture.paste(barcode, (left, top))
+    picture_path = tmp_path / "picture.png"
+    picture.save(picture_path)
+
+    assert main(
+        [
+            "decode",
+            str(picture_path),
+            "--crop-box",
+            str(box[0]),
+            str(box[1]),
+            str(box[2]),
+            str(box[3]),
+        ]
+    ) == 0
+    assert capsys.readouterr().out.strip() == repr("CROP123")
 
 
 def test_inspect_sample_reports_warnings(capsys):
