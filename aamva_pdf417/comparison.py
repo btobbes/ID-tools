@@ -268,6 +268,8 @@ def _comparison_status(field: str, front: str | None, back: str | None) -> str:
     if field == "license_number":
         if _missing_one_leading_letter(normalized_front, normalized_back):
             return "partial_match"
+        if _differs_only_by_ocr_lookalikes(normalized_front, normalized_back):
+            return "partial_match"
     return "mismatch"
 
 
@@ -339,6 +341,30 @@ def _missing_one_leading_letter(front: str, back: str) -> bool:
         len(back) == len(front) + 1
         and back[0].isalpha()
         and back[1:] == front
+    )
+
+
+_OCR_LOOKALIKE_GROUPS = ("0ODQ", "1ILT", "2Z", "5S", "6G", "8B")
+_MAX_LOOKALIKE_DIFFERENCES = 2
+
+
+def _differs_only_by_ocr_lookalikes(front: str, back: str) -> bool:
+    """True when OCR could plausibly have misread one value as the other.
+
+    Both values must be the same length and differ in at most two
+    positions, each a pair of characters OCR commonly confuses, such as
+    ``T`` and ``1``. The caller reports this for review, not as a match.
+    """
+    if len(front) != len(back):
+        return False
+    differences = [
+        (a, b) for a, b in zip(front.upper(), back.upper()) if a != b
+    ]
+    if not 0 < len(differences) <= _MAX_LOOKALIKE_DIFFERENCES:
+        return False
+    return all(
+        any(a in group and b in group for group in _OCR_LOOKALIKE_GROUPS)
+        for a, b in differences
     )
 
 

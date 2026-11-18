@@ -466,3 +466,13 @@ def test_compare_cli_emits_json_for_machine_review(tmp_path, monkeypatch, capsys
     assert report["comparison"][0]["field"] == "license_number"
     assert report["comparison"][0]["status"] == "match"
     assert "genuine" in report["note"]
+
+
+def test_license_number_ocr_lookalike_is_partial_match_not_mismatch():
+    from aamva_pdf417.comparison import _comparison_status
+
+    assert _comparison_status("license_number", "11234567", "T1234567") == "partial_match"
+    assert _comparison_status("license_number", "T1234567", "T1234567") == "match"
+    assert _comparison_status("license_number", "T1234567", "X9999999") == "mismatch"
+    assert _comparison_status("license_number", "T1234567", "T1234568") == "mismatch"
+    assert _comparison_status("license_number", "OOO34567", "00034567") == "mismatch"
