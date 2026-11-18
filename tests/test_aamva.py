@@ -9,7 +9,7 @@ from aamva_pdf417.sample_data import SAMPLE_PAYLOAD
 
 SAMPLE_ELEMENTS = (
     ("DAQ", "L1606871522"),
-    ("DCS", "MOROSINI"),
+    ("DCS", "JOHN"),
     ("DDE", "N"),
     ("DAC", "KENNY"),
     ("DDF", "N"),
@@ -39,7 +39,7 @@ SAMPLE_ELEMENTS = (
 
 SAMPLE_WARNINGS = (
     "header declares 2 subfile designators, parsed 1",
-    "DL designator points at bytes 41:319, which is outside the 304-byte payload",
+    "DL designator points at bytes 41:319, which is outside the 300-byte payload",
     "no subfile fit the designators; recovered a DL subfile by scanning at byte 31",
     "DL subfile does not end with the segment terminator",
     "IIN 636001 is New York (NY) but DAJ is NV",
@@ -60,7 +60,7 @@ def test_issuer_table_matches_the_published_list():
 
 def test_sample_bytes_are_locked():
     raw = SAMPLE_PAYLOAD.encode("iso-8859-1")
-    assert len(raw) == 304
+    assert len(raw) == 300
     assert raw[:21] == b"@\n\x1e\rANSI 636001010002"
     assert raw[21:31] == b"DL00410278"
 

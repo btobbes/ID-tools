@@ -52,8 +52,10 @@ and data-format warnings. Statuses are `match`, `mismatch`, `partial_match`,
 review. If one photo contains both sides, pass the same path for `--front` and
 `--back`. OCR runs locally; images are not uploaded. A field marked unavailable
 needs manual review.
-Height comparison accepts both inches (for example, `064 IN`) and compact
-feet/inches values (for example, `502` for 5'-02").
+For wide side-by-side scans, front OCR evaluates each half separately and can
+make a focused read around a detected DOB label. Sex, height, and weight values
+are normalized when compared (for example, `2` and `F`, or `064 IN` and
+`5'-04"`).
 
 The comparison reader recognizes one older, non-standard barcode header to
 recover fields for comparison. It does not change `parse_payload`'s strict
