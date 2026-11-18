@@ -164,7 +164,9 @@ def _compare(front_image: Path, back_image: Path) -> int:
     front = read_front_details(front_image)
     payload = decode_barcode(back_image)
     barcode = inspect_barcode_payload(payload)
-    comparison = compare_front_fields(front.fields, barcode, front.confidences)
+    comparison = compare_front_fields(
+        front.fields, barcode, front.confidences, front.contested
+    )
     issuer = barcode.issuer
     fields = dict(barcode.elements)
     statuses: dict[str, int] = {}
@@ -174,6 +176,7 @@ def _compare(front_image: Path, back_image: Path) -> int:
         "front_ocr": {
             "fields": front.fields,
             "confidences": front.confidences,
+            "contested": list(front.contested),
             "raw_text": front.raw_text,
             "warnings": front.warnings,
         },

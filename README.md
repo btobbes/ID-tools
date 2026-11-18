@@ -258,6 +258,10 @@ review. If one photo contains both sides, pass the same path for `--front` and
 barcode or front fields. OCR runs locally; images are not uploaded. A field
 marked unavailable needs manual review.
 
+Each front field is read several times and the most frequent value is used. When
+the reads disagree, the field is listed under `contested` and a difference from
+the barcode is reported as `low_confidence` for review, not as `mismatch`.
+
 For wide side-by-side scans, front OCR evaluates each half separately and can
 make a focused read around a detected DOB label. Sex, height, and weight values
 are normalized when compared (for example, `2` and `F`, or `064 IN` and

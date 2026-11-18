@@ -95,6 +95,7 @@ narrowly recognized older, non-standard header for comparison, but never
 rewrites or relaxes `parse_payload`. Treat OCR and matches as review aids only:
 they are not an authenticity verdict. The project does not validate document
 signatures or determine whether a physical card is genuine.
+Front OCR reads each field several times (the whole picture, crops, a sharpened view, and a smoothed smaller view) and takes the value read most often. A date that is not a real calendar date loses to one that is. A field whose passes disagreed is listed in `FrontOcrResult.contested`; `compare_front_fields` reports a mismatch on a contested field as `low_confidence`, never as `mismatch` and never as `match`. Do not turn a contested mismatch into a match, and do not drop the extra passes to save time.
 
 ## Barcode API
 

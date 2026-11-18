@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageOps
+from datetime import date
+
+from PIL import Image, ImageFilter, ImageOps
 
 try:
     import pytesseract
@@ -34,6 +36,7 @@ class FrontOcrResult:
     confidences: dict[str, float]
     raw_text: str
     warnings: tuple[str, ...]
+    contested: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -121,6 +124,8 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
                             )
                         )
                     )
+            if image.width / image.height <= 2.3:
+                regions[1:1] = _enhanced_views(image)
             candidates = []
             for region in regions:
                 data = pytesseract.image_to_data(
@@ -180,12 +185,12 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
     warnings = []
     if missing:
         warnings.append("OCR could not confidently locate: " + ", ".join(missing))
-    for _, _, candidate_fields, candidate_confidences, _ in candidates:
-        for key, value in candidate_fields.items():
-            candidate_confidence = candidate_confidences.get(key, 0.0)
-            if key not in fields or candidate_confidence > confidences.get(key, 0.0):
-                fields[key] = value
-                confidences[key] = candidate_confidence
+    readings = [(fields, confidences)] + [
+        (candidate_fields, candidate_confidences)
+        for _, _, candidate_fields, candidate_confidences, _ in candidates
+        if candidate_fields is not fields
+    ]
+    fields, confidences, contested = _vote_on_fields(readings)
     missing = [field for field in required if field not in fields]
     warnings = []
     if missing:
@@ -195,7 +200,86 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
         confidences=confidences,
         raw_text="\n".join(line.text for line in lines),
         warnings=tuple(warnings),
+        contested=contested,
     )
+
+
+_DATE_FIELDS = ("date_of_birth", "expiration_date", "issue_date")
+
+
+def _enhanced_views(image: Image.Image) -> list[Image.Image]:
+    """Two more looks at the same picture, for a second opinion per field.
+
+    One raises contrast and sharpens. The other smooths noise at a smaller
+    size. A character that is misread tends to be misread differently in
+    each, which is what ``_vote_on_fields`` relies on.
+    """
+    gray = ImageOps.grayscale(image)
+    sharpened = ImageOps.autocontrast(gray, cutoff=1).filter(
+        ImageFilter.UnsharpMask(radius=2, percent=150, threshold=3)
+    )
+    smoothed = ImageOps.autocontrast(
+        gray.filter(ImageFilter.MedianFilter(3)).resize(
+            (max(1, round(image.width * 0.75)), max(1, round(image.height * 0.75))),
+            Image.Resampling.LANCZOS,
+        ),
+        cutoff=1,
+    )
+    return [sharpened.convert("RGB"), smoothed.convert("RGB")]
+
+
+def _vote_on_fields(
+    readings: list[tuple[dict[str, str], dict[str, float]]],
+) -> tuple[dict[str, str], dict[str, float], tuple[str, ...]]:
+    """Pick each field's value by vote and list the fields that disagreed.
+
+    The value read most often wins; ties go to the higher confidence. A date
+    that is not a real calendar date loses to one that is. A field is
+    contested when the passes produced more than one distinct value, or when
+    the only date read is not a real date. Contested fields are for review:
+    the comparison reports them as ``low_confidence``, never as a mismatch.
+    """
+    fields: dict[str, str] = {}
+    confidences: dict[str, float] = {}
+    contested: list[str] = []
+    keys = dict.fromkeys(key for reading, _ in readings for key in reading)
+    for key in keys:
+        votes: dict[str, list[tuple[str, float]]] = {}
+        for reading, reading_confidences in readings:
+            if key in reading:
+                compact = re.sub(r"[^A-Z0-9]", "", reading[key].upper())
+                votes.setdefault(compact, []).append(
+                    (reading[key], reading_confidences.get(key, 0.0))
+                )
+        if key in _DATE_FIELDS:
+            plausible = {
+                compact: seen
+                for compact, seen in votes.items()
+                if _is_plausible_date(seen[0][0])
+            }
+            if not plausible:
+                contested.append(key)
+            elif len(plausible) < len(votes):
+                votes = plausible
+        winner = max(
+            votes.values(),
+            key=lambda seen: (len(seen), max(score for _, score in seen)),
+        )
+        fields[key], confidences[key] = max(winner, key=lambda item: item[1])
+        if len(votes) > 1 and key not in contested and not key.startswith("_"):
+            contested.append(key)
+    return fields, confidences, tuple(contested)
+
+
+def _is_plausible_date(value: str) -> bool:
+    digits = re.sub(r"\D", "", _clean_date(value))
+    if len(digits) != 8:
+        return True
+    try:
+        parsed = date(int(digits[4:]), int(digits[:2]), int(digits[2:4]))
+    except ValueError:
+        return False
+    return 1900 <= parsed.year <= 2100
 
 
 def _group_lines(data: dict[str, list[object]]) -> list[_OcrLine]:
