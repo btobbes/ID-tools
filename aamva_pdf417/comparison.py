@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Mapping
+from typing import Collection, Mapping
 
 from aamva_pdf417.aamva import AamvaError, parse_payload
 from aamva_pdf417.iin import ISSUERS, Issuer, jurisdiction_for_iin
@@ -98,8 +98,15 @@ def compare_front_fields(
     front_fields: Mapping[str, str],
     barcode: BarcodeSnapshot,
     front_confidences: Mapping[str, float] | None = None,
+    contested_fields: Collection[str] = (),
 ) -> ComparisonReport:
-    """Compare fields using conservative, field-specific normalization."""
+    """Compare fields using conservative, field-specific normalization.
+
+    ``contested_fields`` names front fields whose OCR passes disagreed. A
+    mismatch on one of them is reported as ``low_confidence`` for review,
+    because the OCR value is not reliable enough to call the card wrong. A
+    contested field is never upgraded to ``match``.
+    """
     barcode_fields = _canonical_barcode_fields(barcode)
     confidences = front_confidences or {}
     comparisons: list[FieldComparison] = []
@@ -129,6 +136,8 @@ def compare_front_fields(
             and confidence < OCR_REVIEW_THRESHOLD
         ):
             status = "low_confidence"
+        if status == "mismatch" and field in contested_fields:
+            status = "low_confidence"
         comparisons.append(
             FieldComparison(field, front, back, status, confidence)
         )
@@ -156,6 +165,10 @@ def compare_front_fields(
         )
 
     warnings = list(barcode.warnings)
+    for field in contested_fields:
+        warnings.append(
+            f"OCR passes disagreed on {field}; review the image"
+        )
     for field, confidence in confidences.items():
         if confidence < OCR_REVIEW_THRESHOLD:
             warnings.append(

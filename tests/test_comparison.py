@@ -476,3 +476,44 @@ def test_license_number_ocr_lookalike_is_partial_match_not_mismatch():
     assert _comparison_status("license_number", "T1234567", "X9999999") == "mismatch"
     assert _comparison_status("license_number", "T1234567", "T1234568") == "mismatch"
     assert _comparison_status("license_number", "OOO34567", "00034567") == "mismatch"
+
+
+def test_contested_field_mismatch_is_reported_for_review():
+    barcode = inspect_barcode_payload(
+        build_payload(
+            iin="636014",
+            aamva_version=10,
+            jurisdiction_version=0,
+            elements=(("DAQ", "T1234567"), ("DBB", "01151990")),
+        )
+    )
+    front = {"date_of_birth": "01/15/1998"}
+
+    plain = compare_front_fields(front, barcode, {"date_of_birth": 90.0})
+    contested = compare_front_fields(
+        front, barcode, {"date_of_birth": 90.0}, ("date_of_birth",)
+    )
+
+    assert {c.field: c.status for c in plain.comparisons}["date_of_birth"] == "mismatch"
+    assert {c.field: c.status for c in contested.comparisons}["date_of_birth"] == "low_confidence"
+    assert any("disagreed on date_of_birth" in warning for warning in contested.warnings)
+
+
+def test_field_vote_prefers_majority_and_real_dates():
+    from aamva_pdf417.front_ocr import _vote_on_fields
+
+    fields, _, contested = _vote_on_fields(
+        [
+            ({"date_of_birth": "91/15/1990", "sex": "M"}, {"date_of_birth": 95.0, "sex": 90.0}),
+            ({"date_of_birth": "01/15/1990", "sex": "M"}, {"date_of_birth": 60.0, "sex": 80.0}),
+            ({"date_of_birth": "01/15/1990"}, {"date_of_birth": 55.0}),
+        ]
+    )
+    assert fields["date_of_birth"] == "01/15/1990"
+    assert fields["sex"] == "M"
+    assert contested == ()
+
+    fields, _, contested = _vote_on_fields(
+        [({"issue_date": "01/15/2905"}, {"issue_date": 80.0})]
+    )
+    assert contested == ("issue_date",)
