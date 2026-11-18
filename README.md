@@ -297,3 +297,18 @@ The demo script writes a synthetic AAMVA PDF417 barcode and a clearly labeled
 California test graphic. It uses California's IIN and `DAJ=CA`, but generic
 barcode settings rather than a California card layout. The output is not
 valid for identification.
+
+## Test data to investigate
+
+[IDNet](https://arxiv.org/html/2408.01690v1) is a synthetic identity document
+dataset that includes driver licenses for 10 U.S. states, with labeled fraud
+variants (text field replacement, face morphing, portrait substitution, and
+mixed). The files are on Zenodo under CC0, split by state, for example
+[part 4](https://zenodo.org/records/13852757) (`AZ.zip`, 13.3 GB, and `WI.zip`,
+35.8 GB) and [part 6](https://zenodo.org/records/13855175) (`NV.zip`, 11.1 GB,
+the smallest U.S. file found).
+
+Not yet checked: whether the dataset includes card backs with PDF417 barcodes.
+If it holds fronts only, it can test front OCR but not the front-to-barcode
+comparison. The text-replacement variants are the closest match to the
+tampering case that `compare` is meant to catch.
