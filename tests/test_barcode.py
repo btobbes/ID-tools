@@ -212,3 +212,25 @@ def test_invalid_column_count_is_an_encode_error(tmp_path):
     except EncodeError:
         return
     raise AssertionError("expected EncodeError")
+
+
+def test_unconfirmed_zxing_read_is_discarded(tmp_path, monkeypatch):
+    path = generate_barcode("CONFIRM TEST", tmp_path / "barcode.png")
+
+    class NoBarcodeFound:
+        def __init__(self, image):
+            pass
+
+        def decode(self):
+            return 0
+
+    monkeypatch.setattr(barcode_module, "PDF417Decoder", NoBarcodeFound)
+    assert decode_barcode(path) == "CONFIRM TEST"
+
+    monkeypatch.setattr(barcode_module, "_confirmation_views", lambda image: iter(()))
+    try:
+        decode_barcode(path)
+    except DecodeError:
+        pass
+    else:
+        raise AssertionError("expected DecodeError for a read seen only once")
