@@ -201,8 +201,53 @@ def _zxing_text(image: Image.Image) -> str | None:
         raw = result.bytes
         if not raw:
             continue
-        return bytes(raw).decode(BARCODE_ENCODING)
+        if _zxing_read_is_confirmed(image, bytes(raw)):
+            return bytes(raw).decode(BARCODE_ENCODING)
     return None
+
+
+def _zxing_read_is_confirmed(image: Image.Image, raw: bytes) -> bool:
+    """True when a second, slightly different view decodes to the same bytes.
+
+    zxing-cpp can report a soft or skewed symbol as valid after
+    Reed-Solomon correction lands on the wrong codewords. That text is
+    wrong but carries no error. A miscorrection does not repeat when the
+    picture is rotated or resized a little, while a real read does. A read
+    seen only once is discarded, not returned.
+    """
+    try:
+        import zxingcpp
+    except ImportError:
+        return False
+    for variant in _confirmation_views(image):
+        try:
+            results = zxingcpp.read_barcodes(
+                variant,
+                formats=zxingcpp.BarcodeFormat.PDF417,
+                try_rotate=True,
+                try_downscale=True,
+                try_invert=True,
+            )
+        except Exception:
+            continue
+        if any(result.bytes and bytes(result.bytes) == raw for result in results):
+            return True
+    return False
+
+
+def _confirmation_views(image: Image.Image):
+    for angle in (2, -2):
+        yield image.rotate(
+            angle,
+            resample=Image.Resampling.BICUBIC,
+            expand=True,
+            fillcolor="white",
+        )
+    for scale in (1.25, 0.8):
+        yield image.resize(
+            (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
 
 
 def _search_tiles(image: Image.Image) -> list[Image.Image]:
@@ -424,7 +469,9 @@ def _decode_with_zxing(image: Image.Image) -> str | None:
             except Exception:
                 return None
             for result in results:
-                if result.bytes:
+                if result.bytes and _zxing_read_is_confirmed(
+                    candidate, bytes(result.bytes)
+                ):
                     return bytes(result.bytes).decode(BARCODE_ENCODING)
     return None
 
