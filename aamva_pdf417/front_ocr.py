@@ -437,7 +437,7 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
         match = re.search(r"\b(?:HGT|H[TG][T]? )\b\s*[:.]?\s*(.+)$", text, re.IGNORECASE)
         if match:
             height = re.search(
-                r"\d\s*['’]\s*[- ]?\s*\d{1,2}\s*\"?",
+                r"\d\s*['’°]\s*[- ]?\s*\d{1,2}\s*\"?",
                 match.group(1),
             )
             if height:
@@ -461,7 +461,10 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
                 text,
                 re.IGNORECASE,
             ):
-                match = re.search(r"\d\s*['’]\s*[- ]?\s*\d{1,2}\s*\"?", next_text)
+                match = re.search(
+                    r"\d\s*['’°]\s*[- ]?\s*\d{1,2}\s*\"?",
+                    next_text,
+                )
                 if match:
                     add("height", match.group(0), next_confidence)
             if "weight" not in fields and re.search(
@@ -470,7 +473,7 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
                 re.IGNORECASE,
             ):
                 weight_match = re.search(
-                    r"\d\s*['’]\s*[- ]?\s*\d{1,2}\s*\"?",
+                    r"\d\s*['’°]\s*[- ]?\s*\d{1,2}\s*\"?",
                     next_text,
                 )
                 value_start = weight_match.end() if weight_match else 0

@@ -79,6 +79,7 @@ def test_comparison_normalizes_values_and_flags_issuer_mismatch():
     assert statuses["date_of_birth"] == "match"
     assert statuses["expiration_date"] == "match"
     assert statuses["postal_code"] == "partial_match"
+    assert statuses["height"] == "match"
     assert statuses["issuer_state"] == "mismatch"
     assert any("YYYYMMDD" in warning for warning in report.warnings)
     assert any(
@@ -107,6 +108,44 @@ def test_comparison_normalizes_values_and_flags_issuer_mismatch():
         front_confidences={"license_number": 20.0},
     )
     assert low_confidence.comparisons[0].status == "low_confidence"
+
+
+def test_comparison_normalizes_compact_feet_and_inches_height():
+    barcode = inspect_barcode_payload(
+        build_payload(
+            iin="636049",
+            aamva_version=10,
+            jurisdiction_version=2,
+            elements=(("DAU", "502"),),
+        )
+    )
+
+    report = compare_front_fields({"height": "5'-02\""}, barcode)
+
+    assert {
+        item.field: item.status for item in report.comparisons
+    }["height"] == "match"
+
+
+def test_ocr_degree_symbol_height_matches_compact_barcode_height():
+    fields, _ = front_ocr._extract_fields(
+        [front_ocr._OcrLine('16 Hgt 5°-02" 15 Sex F', 80.0, 10)]
+    )
+    barcode = inspect_barcode_payload(
+        build_payload(
+            iin="636049",
+            aamva_version=10,
+            jurisdiction_version=2,
+            elements=(("DAU", "502"),),
+        )
+    )
+
+    report = compare_front_fields(fields, barcode)
+
+    assert fields["height"] == '5°-02"'
+    assert {
+        item.field: item.status for item in report.comparisons
+    }["height"] == "match"
 
 
 def test_comparison_normalizes_nine_digit_postal_and_leading_street_digit():

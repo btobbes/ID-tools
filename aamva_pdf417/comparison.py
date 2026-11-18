@@ -277,8 +277,11 @@ def _normalize(field: str, value: str) -> str:
     if field == "state":
         return _STATE_CODES.get(value.strip().casefold(), _compact(value))
     if field == "height":
-        match = re.search(r"(\d)\s*['’]\s*[- ]?\s*(\d{1,2})", value)
+        match = re.search(r"(\d)\s*['’°]\s*[- ]?\s*(\d{1,2})", value)
         if match:
+            return str(int(match.group(1)) * 12 + int(match.group(2)))
+        match = re.fullmatch(r"([3-8])(\d{2})", value.strip())
+        if match and int(match.group(2)) <= 11:
             return str(int(match.group(1)) * 12 + int(match.group(2)))
         match = re.search(r"(\d{2,3})\s*(?:IN|INCH|INCHES)?", value, re.IGNORECASE)
         if match:
