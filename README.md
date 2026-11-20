@@ -387,8 +387,44 @@ fronts, and its terms prohibit fraud-detection training.
 backs for fictitious European designs with a Data Matrix on one back, not a
 PDF417.
 
-The practical route to a large paired set is to generate it: take IDNet front
-images and their `meta/basic` values, build payloads with `build_payload`,
-render backs with `generate_barcode` using each state's symbol settings, and
-degrade the renders (print, scan, and camera effects, for example with
-[Augraphy](https://github.com/sparkfish/augraphy)).
+The practical route to a large paired set is to generate it, which
+`examples/build_idnet_paired_set.py` does for California.
+
+### Generated paired set
+
+```bash
+python examples/build_idnet_paired_set.py build --count 50 --output-dir ../idnet-paired
+python examples/build_idnet_paired_set.py evaluate ../idnet-paired
+```
+
+`build` takes IDNet California cards and writes, for each one, a folder with:
+
+- `front_genuine.png`, the IDNet genuine front.
+- `front_text_replaced.png`, IDNet's `fraud1_copy_and_move` front, where the
+  name, date of birth, issue date, address, and license number were replaced.
+- `payload.txt`, an AAMVA payload built from the values IDNet printed on the
+  genuine front (`build_payload`, IIN `636014`, AAMVA version 10 by choice).
+- `back_clean.png`, a labeled synthetic back carrying that payload as a PDF417
+  in the symbol format measured on one California card (13 data columns,
+  error-correction level 5, row height 2 modules). The script checks that it
+  decodes to the payload.
+- `back_mild.jpg`, `back_moderate.jpg`, and `back_hard.jpg`, camera-like views
+  of the back (skew, resize, blur, glare, noise, JPEG) made with Pillow and
+  OpenCV. They are deterministic for a given `--seed`.
+
+`manifest.json` lists every card with its elements, the printed values of each
+front, the fields in which the text-replaced front differs from the barcode,
+and whether each back decoded (`decoded`, `not_read`, or `wrong_text`). The
+genuine front agrees with the back by construction.
+
+The fronts are fetched as single files from the Zenodo archive with HTTP range
+requests, so the 15 GB `CA.zip` is not downloaded; `--zip` reads a local copy.
+`evaluate` runs front OCR and the comparison on both fronts of every card
+against the clean back, prints how many fields came out as expected, and
+writes `evaluation.json`. It needs the Tesseract executable.
+
+Limits: the back is a test graphic, not a California card design, and the
+payload is unsigned. Only California is supported, because it is the only
+state whose symbol format has been measured here. IDNet's values are not
+always plausible (heights over seven feet occur); they are encoded as printed.
+The capture views are simulations, not photographs.

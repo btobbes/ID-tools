@@ -17,6 +17,7 @@ A matching round trip means the PNG still holds the same string. It says nothing
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
 - `aamva_pdf417/sample_data.py` holds the byte-exact fixture from the original script.
 - `aamva_pdf417/__main__.py` is the command line.
+- `examples/build_idnet_paired_set.py` builds a paired front/back test set from IDNet California fronts and scores `compare` on it. The README section "Generated paired set" describes the output. Its backs are labeled test graphics. Do not make them look like a real card, and do not add a state until its symbol format is measured or cited.
 - `tests/` is pytest.
 - `requirements.txt` pins the versions the tests ran against.
 - `README.md` is the short human overview.
