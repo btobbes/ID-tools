@@ -308,7 +308,87 @@ mixed). The files are on Zenodo under CC0, split by state, for example
 35.8 GB) and [part 6](https://zenodo.org/records/13855175) (`NV.zip`, 11.1 GB,
 the smallest U.S. file found).
 
-Not yet checked: whether the dataset includes card backs with PDF417 barcodes.
-If it holds fronts only, it can test front OCR but not the front-to-barcode
-comparison. The text-replacement variants are the closest match to the
-tampering case that `compare` is meant to catch.
+Checked on 20 November 2026: IDNet holds fronts only. The file listings of all
+10 U.S. archives (47,849 entries each) have no back or barcode files, the
+annotation schema has no barcode key, and three sample images that were viewed
+are fronts with no barcode. No barcode reader was run over the full set. It can
+test front OCR but not the front-to-barcode comparison. The text-replacement
+variants are the closest match to the tampering case that `compare` is meant
+to catch. `meta/basic/<id>.json` in each archive holds the per-image field
+values printed on the front, so it could supply payloads for backs generated
+here. The smallest U.S. archive is `SD.zip` (4.9 GB,
+[part 3](https://zenodo.org/api/records/13852734)), not `NV.zip`.
+
+[IDSpace](https://huggingface.co/datasets/cactuslab/IDSpace) is a second
+synthetic source, from the same ASU group
+([code](https://github.com/asu-cactus/IDSpace)), on Hugging Face under CC BY
+4.0 and not gated. Its card lists 359,240 images of identity documents for 10
+European countries (ALB, AZE, EST, FIN, GRC, LVA, RUS, SRB, SVK, ESP): 179,370
+template images, 179,370 simulated scans, and 500 mobile captures. Each is
+either genuine or one of two fraud types, inpaint-and-rewrite and
+crop-and-replace, with JSON annotations. The full data is per-country
+`{LOC}_template.tar.gz` and `{LOC}_scan.tar.gz` archives plus
+`Mobile_images.tar`; the repository holds about 243 GB in total. The viewer
+shows only a small parquet preview (10 examples per category per country).
+
+Limits for this project: there are no U.S. or AAMVA documents, and the card
+says the generated documents have no scannable barcodes or working MRZs. So
+IDSpace can test front OCR and field-tampering detection on scans and phone
+photos, but not PDF417 decoding or the front-to-barcode comparison. Facts here
+are from the dataset card and the Hugging Face API as read on 20 November
+2026; no archive has been downloaded or inspected.
+
+### Sources for card backs with PDF417
+
+A search on 20 November 2026 found no public dataset of U.S. or Canadian
+license backs with a decodable AAMVA PDF417, paired with fronts or not. The
+full findings are in `reports/ID datasets with back barcodes.md` one level
+above this repository. What exists:
+
+Official calibration sheets are the only material with a specimen front, the
+matching PDF417 from the card back, and the decoded payload printed as text.
+All use fictitious holders, and each barcode was decoded with zxing-cpp from a
+render of the PDF:
+[Nebraska 2026](https://dmv.nebraska.gov/sites/default/files/doc/dls/2026_Barcode_Calibration.pdf)
+(AAMVA version 11; footer marks it Thales limited distribution, so do not
+check the file in),
+[Nebraska 2021](https://dmv.nebraska.gov/sites/dmv.nebraska.gov/files/doc/dls/NE_BarcodeCalibration_2021.pdf)
+(version 09),
+[Virginia](https://www.dmv.virginia.gov/general/news/pdf/barcode_calibration.pdf)
+(version 10, six card types; two decode only at 600 dpi),
+[Florida](https://www.flhsmv.gov/pdf/newdl/fl_2dbarcodecalibration.pdf)
+(version 09),
+[Georgia](https://dds.georgia.gov/document/document/barcode-sheet-printed-after-october-2012pdf/download)
+(version 06), and
+[South Carolina](https://dc.statelibrary.sc.gov/server/api/core/bitstreams/d4856302-d1cc-401b-93d8-1d8075482401/content)
+(version 01). Virginia's second sheet is printed as one person but its barcode
+encodes another, which makes it a ready front-to-barcode mismatch case. That
+is about a dozen cards in total. The
+[AAMVA 2025 standard](https://aamva.org/getmedia/81af105d-8b1b-45e1-aa46-f1800a259ed1/AAMVADLIDCardDesignStandard2025.pdf),
+Annex D.13, also prints one full sample data stream.
+
+General PDF417 test images with expected text (mostly clean renders, some
+camera shots), none of them AAMVA: the
+[ZXing](https://github.com/zxing/zxing/tree/master/core/src/test/resources/blackbox)
+`pdf417-1` to `pdf417-4` folders (62 images) and the
+[zxing-cpp](https://github.com/zxing-cpp/zxing-cpp/tree/master/test/samples)
+`pdf417-*` folders (Apache-2.0 both).
+
+Raw AAMVA payload text per state and province, no images:
+[c0shea/IdParser](https://github.com/c0shea/IdParser) (MIT, 65 files). Its
+provenance is not stated and some files look like real people's data. Treat
+the set as possibly real and do not copy it into this repository.
+
+Ruled out: [sugiv/synthetic_cards](https://huggingface.co/datasets/sugiv/synthetic_cards)
+has 3,888 U.S. license backs, but the barcode area is a square of random
+modules that does not decode (8 backs tested), the backs cannot be paired with
+fronts, and its terms prohibit fraud-detection training.
+[DocXPand-25k](https://github.com/QuickSign/docxpand) has paired fronts and
+backs for fictitious European designs with a Data Matrix on one back, not a
+PDF417.
+
+The practical route to a large paired set is to generate it: take IDNet front
+images and their `meta/basic` values, build payloads with `build_payload`,
+render backs with `generate_barcode` using each state's symbol settings, and
+degrade the renders (print, scan, and camera effects, for example with
+[Augraphy](https://github.com/sparkfish/augraphy)).
