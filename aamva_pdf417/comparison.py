@@ -37,6 +37,28 @@ _STATE_CODES = {
     if issuer.country == "USA" and issuer.abbreviation
 }
 _STATE_CODES.update({code.casefold(): code for code in _STATE_CODES.values()})
+# A mandatory element with no value is encoded as NONE; some issuers use UNAVL.
+_EMPTY_VALUES = {"NONE", "UNAVL", "UNAVAILABLE"}
+# Eye and hair colours are encoded with ANSI D-20 codes; fronts may print words.
+_COLOUR_CODES = {
+    "BLACK": "BLK",
+    "BLUE": "BLU",
+    "BROWN": "BRO",
+    "GRAY": "GRY",
+    "GREY": "GRY",
+    "GREEN": "GRN",
+    "HAZEL": "HAZ",
+    "MAROON": "MAR",
+    "PINK": "PNK",
+    "DICHROMATIC": "DIC",
+    "UNKNOWN": "UNK",
+    "BALD": "BAL",
+    "BLOND": "BLN",
+    "BLONDE": "BLN",
+    "RED": "RED",
+    "SANDY": "SDY",
+    "WHITE": "WHI",
+}
 
 
 @dataclass(frozen=True)
@@ -187,9 +209,11 @@ def compare_front_fields(
                 f"IIN {barcode.iin} identifies {issuer.name} ({issuer.abbreviation}), "
                 f"but barcode DAJ is {address_state}"
             )
+    # Canadian issuers encode dates as CCYYMMDD, which is correct for them.
+    us_dates = issuer is None or issuer.country != "Canada"
     for element_id in _DATE_ELEMENTS:
         value = elements.get(element_id, "")
-        if _is_year_first_date(value):
+        if us_dates and _is_year_first_date(value):
             warnings.append(
                 f"{element_id} is encoded as YYYYMMDD; the AAMVA date format is MMDDCCYY"
             )
@@ -241,7 +265,11 @@ def _inspect_legacy_payload(text: str, match: re.Match[str]) -> BarcodeSnapshot:
 
 
 def _canonical_barcode_fields(barcode: BarcodeSnapshot) -> dict[str, str]:
-    elements = dict(barcode.elements)
+    elements = {
+        element_id: value
+        for element_id, value in barcode.elements
+        if value.strip().upper() not in _EMPTY_VALUES
+    }
     fields = {
         field: elements[element_ids[0]]
         for field, element_ids in _FIELD_ELEMENTS.items()
@@ -251,7 +279,7 @@ def _canonical_barcode_fields(barcode: BarcodeSnapshot) -> dict[str, str]:
         if elements.get(element_id):
             fields[field] = elements[element_id]
     if elements.get("DAA"):
-        fields["full_name"] = elements["DAA"]
+        fields["full_name"] = _daa_display_order(elements["DAA"])
     else:
         name_parts = [
             elements[element_id]
@@ -273,6 +301,8 @@ def _comparison_status(field: str, front: str | None, back: str | None) -> str:
     if field == "street":
         if _missing_one_leading_digit(normalized_front, normalized_back):
             return "partial_match"
+    if field == "full_name" and _omits_middle_names(front, back):
+        return "partial_match"
     if field == "city" and _is_partial_word_sequence(front, back):
         return "partial_match"
     if field == "postal_code":
@@ -317,8 +347,14 @@ def _normalize(field: str, value: str) -> str:
         match = re.search(r"\d+", value)
         if match:
             return str(int(match.group(0)))
+    if field in ("eye_color", "hair_color"):
+        compact = _compact(value)
+        return _COLOUR_CODES.get(compact, compact)
     if field == "postal_code":
         digits = re.sub(r"\D", "", value)
+        if len(digits) == 9 and digits[5:] == "0000":
+            # 0000 in the +4 positions means no +4 code was recorded.
+            return digits[:5]
         if len(digits) == 9:
             return f"{digits[:5]}-{digits[5:]}"
         if len(digits) == 5:
@@ -401,6 +437,32 @@ def _is_partial_word_sequence(front: str, back: str) -> bool:
         longer[index : index + len(shorter)] == shorter
         for index in range(len(longer) - len(shorter) + 1)
     )
+
+
+def _daa_display_order(value: str) -> str:
+    """Reorder a comma-separated DAA name (LAST,FIRST,MIDDLE) as printed."""
+    if "," not in value:
+        return value
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) < 2:
+        return " ".join(parts)
+    return " ".join(parts[1:] + parts[:1])
+
+
+def _omits_middle_names(front: str, back: str) -> bool:
+    """True when one name drops middle words but keeps the first and last."""
+    front_words, back_words = (_compact_words(value) for value in (front, back))
+    shorter, longer = sorted((front_words, back_words), key=len)
+    if len(shorter) < 2 or len(shorter) == len(longer):
+        return False
+    if shorter[0] != longer[0] or shorter[-1] != longer[-1]:
+        return False
+    remaining = iter(longer[1:-1])
+    return all(word in remaining for word in shorter[1:-1])
+
+
+def _compact_words(value: str) -> list[str]:
+    return re.sub(r"[^A-Z0-9 ]", " ", value.upper()).split()
 
 
 def _compact(value: str) -> str:
