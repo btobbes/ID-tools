@@ -262,6 +262,14 @@ Each front field is read several times and the most frequent value is used. When
 the reads disagree, the field is listed under `contested` and a difference from
 the barcode is reported as `low_confidence` for review, not as `mismatch`.
 
+Barcode values of `NONE` (or `UNAVL`) are treated as not encoded. Eye and hair
+colours printed as words are compared with their ANSI D-20 codes (`BROWN` and
+`BRO`). A ZIP+4 of `0000` is treated as a 5-digit ZIP. An older `DAA` name in
+`LAST,FIRST,MIDDLE` form is compared in printed order, and a front name that
+drops middle names is a `partial_match`. Year-first dates are not flagged for
+Canadian issuers, which use `CCYYMMDD`. `tests/test_specimen_cases.py` holds
+ten synthetic specimen cases covering these rules and deliberate tampering.
+
 For wide side-by-side scans, front OCR evaluates each half separately and can
 make a focused read around a detected DOB label. Sex, height, and weight values
 are normalized when compared (for example, `2` and `F`, or `064 IN` and
