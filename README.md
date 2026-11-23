@@ -262,6 +262,12 @@ Each front field is read several times and the most frequent value is used. When
 the reads disagree, the field is listed under `contested` and a difference from
 the barcode is reported as `low_confidence` for review, not as `mismatch`.
 
+For mixed-country PDFs and images, OCR also recognizes common international
+date forms and labels such as dot-separated European dates, `Geburtsdatum`,
+`Gültig bis`, `Fecha de nacimiento`, and `Vencimiento`. These recognition
+rules are advisory; they do not add identity-document authentication or
+jurisdiction signatures.
+
 Barcode values of `NONE` (or `UNAVL`) are treated as not encoded. Eye and hair
 colours printed as words are compared with their ANSI D-20 codes (`BROWN` and
 `BRO`). A ZIP+4 of `0000` is treated as a 5-digit ZIP. An older `DAA` name in

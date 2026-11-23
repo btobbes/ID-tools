@@ -22,7 +22,12 @@ else:
     _IMPORT_ERROR = None
 
 _DATE = re.compile(
-    r"\b[0-9OQ]{1,2}[/-](?:[0-9OQ]{1,2}[/-][0-9OQ]{2,4}|[0-9OQ]{6})\b"
+    r"\b(?:"
+    r"[0-9OQ]{1,2}[./-][0-9OQ]{1,2}[./-][0-9OQ]{2,4}"
+    r"|[0-9OQ]{4}[./-][0-9OQ]{1,2}[./-][0-9OQ]{1,2}"
+    r"|[0-9OQ]{6}"
+    r"|[0-9OQ]{8}"
+    r")\b"
 )
 
 
@@ -272,14 +277,37 @@ def _vote_on_fields(
 
 
 def _is_plausible_date(value: str) -> bool:
+    stripped = value.strip()
+    iso_match = re.fullmatch(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", stripped)
+    if iso_match:
+        year, month, day = (int(part) for part in iso_match.groups())
+        try:
+            parsed = date(year, month, day)
+        except ValueError:
+            return False
+        return 1900 <= parsed.year <= 2100
+    dotted_match = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", stripped)
+    if dotted_match:
+        day, month, year = (int(part) for part in dotted_match.groups())
+        try:
+            parsed = date(year, month, day)
+        except ValueError:
+            return False
+        return 1900 <= parsed.year <= 2100
     digits = re.sub(r"\D", "", _clean_date(value))
     if len(digits) != 8:
         return True
-    try:
-        parsed = date(int(digits[4:]), int(digits[:2]), int(digits[2:4]))
-    except ValueError:
-        return False
-    return 1900 <= parsed.year <= 2100
+    for year, month, day in (
+        (int(digits[4:]), int(digits[:2]), int(digits[2:4])),
+        (int(digits[:4]), int(digits[4:6]), int(digits[6:])),
+    ):
+        try:
+            parsed = date(year, month, day)
+        except ValueError:
+            continue
+        if 1900 <= parsed.year <= 2100:
+            return True
+    return False
 
 
 def _group_lines(data: dict[str, list[object]]) -> list[_OcrLine]:
@@ -395,6 +423,16 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
     for index, line in enumerate(lines):
         text = line.text
         match = re.search(
+            r"\b(?:DOCUMENT\s*(?:NO|NUMBER|#)|"
+            r"ID\s*(?:NO|NUMBER|#)|DOCUMENTO\s*(?:NO|NUMERO|NÚMERO)|"
+            r"CURP|AADHAAR|AADHAR|LICENCE|LICENSE)\b"
+            r"[^A-Z0-9]*([A-Z0-9-]{6,})",
+            text,
+            re.IGNORECASE,
+        )
+        if match:
+            add("license_number", match.group(1), line.confidence)
+        match = re.search(
             r"\b(?:DLN|DL\s*N?[O0]|DL\s*(?:NO|#)|LICENSE\s*(?:NO|NUMBER|#)|"
             r"4[dD]\s+NUMBER)\b"
             r"[^A-Z0-9]*"
@@ -428,9 +466,33 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
         match = re.search(r"\b2\s*[.):#-]?\s*([A-Z][A-Z' -]+)$", text, re.IGNORECASE)
         if match:
             add("_given_name", match.group(1), line.confidence)
+        match = re.search(
+            r"\b(?:FULL\s*NAME|NAME)\b\s*[:#]?\s*([A-Z][A-Z' .-]+)$",
+            text,
+            re.IGNORECASE,
+        )
+        if match:
+            add("full_name", match.group(1), line.confidence)
+        match = re.search(
+            r"\b(?:SURNAME|FAMILY\s*NAME|LAST\s*NAME|NACHNAME|APELLIDO\s+PATERNO)"
+            r"\b\s*[:#]?\s*([A-Z][A-Z' -]+)$",
+            text,
+            re.IGNORECASE,
+        )
+        if match:
+            add("_family_name", match.group(1), line.confidence)
+        match = re.search(
+            r"\b(?:GIVEN\s*NAME|FIRST\s*NAME|FORENAME|VORNAME|NOMBRE)"
+            r"\b\s*[:#]?\s*([A-Z][A-Z' -]+)$",
+            text,
+            re.IGNORECASE,
+        )
+        if match:
+            add("_given_name", match.group(1), line.confidence)
 
         dob_label = re.search(
-            r"(?:^|[\s#])(?:3\s*)?(?:DOB|D0B|[P0]0B|BIRTH)\b",
+            r"(?:^|[\s#])(?:3\s*)?(?:DOB|D0B|[P0]0B|BIRTH|"
+            r"DATE\s+OF\s+BIRTH|GEBURTSDATUM|FECHA\s+DE\s+NACIMIENTO)\b",
             text,
             re.IGNORECASE,
         )
@@ -445,7 +507,12 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
                 if match:
                     add("date_of_birth", _clean_date(match.group(0)), line.confidence)
 
-        match = re.search(r"\b(?:EXP|EXE|EXPIRES?)\b", text, re.IGNORECASE)
+        match = re.search(
+            r"\b(?:EXP|EXE|EXPIRES?|EXPIR(?:Y|ED)|VALID\s+(?:UNTIL|THRU)|"
+            r"GÜLTIG\s+BIS|GULTIG\s+BIS|VENCIMIENTO)\b",
+            text,
+            re.IGNORECASE,
+        )
         if match and "expiration_date" not in fields:
             date_match = _DATE.search(text, match.end())
             if date_match:
@@ -501,7 +568,12 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
                         min(line.confidence, lines[index + 1].confidence),
                     )
 
-        match = re.search(r"\bSEX\b\s*[:#]?\s*([A-Z])\b", text, re.IGNORECASE)
+        match = re.search(
+            r"\b(?:SEX|GENDER|SEXO)\b\s*[:#]?\s*"
+            r"(MALE|FEMALE|MASCULINO|FEMENINO|WEIBLICH|M[A-FX]?|F[A-FX]?|X)\b",
+            text,
+            re.IGNORECASE,
+        )
         if match is None:
             match = re.search(
                 r"\b[1Il]5\s*SEX\s*[:#]?\s*([MFX])\b",
@@ -509,7 +581,12 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
                 re.IGNORECASE,
             )
         if match:
-            add("sex", match.group(1), line.confidence)
+            sex = match.group(1).upper()
+            if sex in {"MALE", "MASCULINO", "MANNLICH", "HOMBRE"}:
+                sex = "M"
+            elif sex in {"FEMALE", "FEMENINO", "WEIBLICH", "MUJER"}:
+                sex = "F"
+            add("sex", sex, line.confidence)
 
         match = re.search(r"\bEYES?\b\s*[:#]?\s*([A-Z]{2,3})\b", text, re.IGNORECASE)
         if match:

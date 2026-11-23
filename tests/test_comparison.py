@@ -148,6 +148,47 @@ def test_ocr_degree_symbol_height_matches_compact_barcode_height():
     }["height"] == "match"
 
 
+def test_mixed_country_labels_and_dot_dates_are_normalized():
+    fields, _ = front_ocr._extract_fields(
+        [
+            front_ocr._OcrLine("Document number 1234-5678", 82.0, 10),
+            front_ocr._OcrLine("Geburtsdatum 31.12.1990", 82.0, 20),
+            front_ocr._OcrLine("Gültig bis 30.06.2035", 82.0, 30),
+            front_ocr._OcrLine("Surname Mustermann", 82.0, 40),
+            front_ocr._OcrLine("Given name Erika", 82.0, 50),
+        ]
+    )
+
+    assert fields["license_number"] == "1234-5678"
+    assert fields["date_of_birth"] == "31.12.1990"
+    assert fields["expiration_date"] == "30.06.2035"
+    assert fields["full_name"] == "Erika Mustermann"
+
+    barcode = inspect_barcode_payload(
+        build_payload(
+            iin="636049",
+            aamva_version=10,
+            jurisdiction_version=2,
+            elements=(
+                ("DBB", "12311990"),
+                ("DBA", "06302035"),
+                ("DBC", "2"),
+            ),
+        )
+    )
+    report = compare_front_fields(
+        {
+            "date_of_birth": "31.12.1990",
+            "expiration_date": "30.06.2035",
+            "sex": "WEIBLICH",
+        },
+        barcode,
+    )
+    statuses = {item.field: item.status for item in report.comparisons}
+    assert statuses["date_of_birth"] == "match"
+    assert statuses["expiration_date"] == "match"
+
+
 def test_comparison_normalizes_nine_digit_postal_and_leading_street_digit():
     barcode = inspect_barcode_payload(
         build_payload(
