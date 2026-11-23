@@ -337,9 +337,15 @@ def _normalize(field: str, value: str) -> str:
             "1": "M",
             "M": "M",
             "MALE": "M",
+            "MASCULINO": "M",
+            "HOMBRE": "M",
+            "MANNLICH": "M",
             "2": "F",
             "F": "F",
             "FEMALE": "F",
+            "FEMENINO": "F",
+            "MUJER": "F",
+            "WEIBLICH": "F",
             "9": "X",
             "X": "X",
         }.get(normalized, normalized)
@@ -363,13 +369,27 @@ def _normalize(field: str, value: str) -> str:
 
 
 def _normalize_date(value: str) -> str:
-    digits = re.sub(r"\D", "", value)
-    if len(digits) != 8:
-        return _compact(value)
-    if digits[:2] in {"19", "20"}:
-        year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
+    stripped = value.strip()
+    iso_match = re.fullmatch(r"(\d{4})[./-](\d{1,2})[./-](\d{1,2})", stripped)
+    if iso_match:
+        year, month, day = (int(part) for part in iso_match.groups())
     else:
-        month, day, year = int(digits[:2]), int(digits[2:4]), int(digits[4:8])
+        dotted_match = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", stripped)
+        if dotted_match:
+            day, month, year = (int(part) for part in dotted_match.groups())
+        else:
+            separated_match = re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", stripped)
+            if separated_match:
+                month, day, year = (int(part) for part in separated_match.groups())
+            else:
+                compact_match = re.fullmatch(r"\d{8}", re.sub(r"\D", "", stripped))
+                if compact_match is None:
+                    return _compact(value)
+                digits = compact_match.group(0)
+                if digits[:2] in {"19", "20"}:
+                    year, month, day = int(digits[:4]), int(digits[4:6]), int(digits[6:8])
+                else:
+                    month, day, year = int(digits[:2]), int(digits[2:4]), int(digits[4:8])
     try:
         return date(year, month, day).isoformat()
     except ValueError:
@@ -377,6 +397,9 @@ def _normalize_date(value: str) -> str:
 
 
 def _is_year_first_date(value: str) -> bool:
+    stripped = value.strip()
+    if re.fullmatch(r"\d{4}[./-]\d{1,2}[./-]\d{1,2}", stripped):
+        return True
     digits = re.sub(r"\D", "", value)
     return len(digits) == 8 and digits[:2] in {"19", "20"}
 
