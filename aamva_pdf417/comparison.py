@@ -393,7 +393,8 @@ def _normalize_date(value: str) -> str:
     try:
         return date(year, month, day).isoformat()
     except ValueError:
-        return digits
+        # Not a calendar date (an OCR misread such as 49/12/2020): compare the digits.
+        return re.sub(r"\D", "", stripped)
 
 
 def _is_year_first_date(value: str) -> bool:

@@ -200,3 +200,84 @@ def test_session_without_images_completes_as_needs_review(settings, monkeypatch)
     assert stored["decision"] == "needs_review"
     assert stored["decision_source"] == "auto"
     assert stored["fail_count"] >= 3
+
+
+# -- front / barcode consistency -------------------------------------------------
+
+
+def run_consistency(monkeypatch, changes, views=()):
+    """Run _consistency on the clean CA barcode and a front with ``changes``."""
+    from types import SimpleNamespace
+
+    from aamva_pdf417.front_ocr import FrontOcrResult
+    from idv.aamva_rules import validate_payload
+    from tests.idv_helpers import CA_FRONT, payload
+
+    monkeypatch.setattr(pipeline, "front_text_views", lambda _path: list(views))
+    store = SimpleNamespace(image_path=lambda _session_id, _kind: "front.png")
+    report = validate_payload(payload(), date(2026, 11, 30))
+    fields = dict(CA_FRONT) | changes
+    ocr = FrontOcrResult(fields=fields, confidences={k: 95.0 for k in fields},
+                         raw_text="", warnings=())
+    checks = []
+    rows = pipeline._consistency(store, "s1", report, ocr, checks)
+    [match] = [c for c in checks if c["id"] == "front_barcode_match"]
+    return {row["field"]: row for row in rows}, match
+
+
+def test_junk_reads_do_not_decline_a_matching_card(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"eye_color": "End", "state": "DD"})
+    assert match["impact"] != "decline"
+    assert match["status"] == "pass"
+    for field in ("eye_color", "state"):
+        assert rows[field]["status"] == "unavailable"
+        assert rows[field]["method"] == "screened"
+    assert match["data"]["mismatched"] == []
+
+
+def test_plausible_mismatches_still_decline(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"full_name": "IMA GEORGIA SAMPLE",
+                                                "date_of_birth": "11/05/1987"})
+    assert match["status"] == "fail" and match["impact"] == "decline"
+    assert decide([match])[0] == "declined"
+    assert rows["full_name"]["status"] == "mismatch"
+    assert rows["date_of_birth"]["status"] == "mismatch"
+
+
+def test_junk_name_found_elsewhere_on_front_becomes_a_match(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"full_name": "om"},
+                                  views=["DL D1234567\nDOE\nJANE QUINN"])
+    assert rows["full_name"]["status"] == "match"
+    assert rows["full_name"]["method"] == "found_on_front"
+    assert match["status"] == "pass"
+
+
+def test_junk_name_not_on_front_stays_unavailable(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"full_name": "om"}, views=["NOTHING"])
+    assert rows["full_name"]["status"] == "unavailable"
+    assert rows["full_name"]["method"] == "screened"
+    assert match["status"] == "warn" and match["impact"] == "review"
+
+
+def test_single_descriptor_mismatch_does_not_need_review(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"weight": "174"})
+    assert rows["weight"]["status"] == "mismatch"
+    assert (match["status"], match["impact"]) == ("warn", "none")
+
+
+def test_descriptor_mismatch_still_counts_towards_a_decline(monkeypatch):
+    _rows, match = run_consistency(monkeypatch, {"weight": "174",
+                                                 "date_of_birth": "11/05/1987"})
+    assert match["impact"] == "decline"
+
+
+def test_single_identity_mismatch_still_needs_review(monkeypatch):
+    _rows, match = run_consistency(monkeypatch, {"date_of_birth": "11/05/1987"})
+    assert (match["status"], match["impact"]) == ("fail", "review")
+
+
+def test_lookalike_licence_number_is_a_match(monkeypatch):
+    rows, match = run_consistency(monkeypatch, {"license_number": "01234567"})
+    assert rows["license_number"]["status"] == "match"
+    assert rows["license_number"]["method"] == "lookalike"
+    assert match["status"] == "pass"

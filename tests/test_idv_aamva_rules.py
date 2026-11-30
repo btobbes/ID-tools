@@ -226,3 +226,132 @@ def test_to_json_matches_contract_section_5():
     assert {"id": "DAQ", "name": "customer ID number", "value": "D1234567"} in body["elements"]
     for element in body["elements"]:
         assert set(element) == {"id", "name", "value"}
+
+
+# -- AAMVA version 01 (DL/ID-2000) -------------------------------------------
+
+V01_ELEMENTS = (
+    "DAQ102245737\nDAASAMPLE,DRIVER,CREDENTIAL,\nDAG1500 PARK ST\nDAICOLUMBIA\nDAJSC\n"
+    "DAK292012731  \nDAU600\nDBA20190928\nDBB19780928\nDBC1\nDBD20091026\r"
+)
+
+
+def v01_payload(file_type="ANSI ", separator="\x1c", shift=0, elements=V01_ELEMENTS):
+    """A version 01 payload: 19-byte header, one designator, one DL subfile."""
+    header = f"@\n{separator}\r{file_type}6360050101"
+    assert len(header) == 19
+    subfile = "DL" + elements
+    return header + f"DL{19 + 10 + shift:04d}{len(subfile):04d}" + subfile
+
+
+def test_v01_payload_parses_with_legacy_header():
+    report = validate_payload(v01_payload(), TODAY)
+
+    assert report.parsed is True and report.standard_format is False
+    header = report.to_json()["header"]
+    assert header["iin"] == "636005"
+    assert header["aamva_version"] == 1
+    assert header["jurisdiction_version"] is None
+    assert header["entry_count"] == 1
+    assert header["subfile_type"] == "DL"
+    assert report.subfile_type == "DL"
+    fields = report.fields
+    assert fields["last_name"] == "SAMPLE"
+    assert fields["first_name"] == "DRIVER"
+    assert fields["middle_name"] == "CREDENTIAL"
+    assert fields["date_of_birth"] == "1978-09-28"
+    assert fields["issue_date"] == "2009-10-26"
+    assert fields["expiration_date"] == "2019-09-28"
+    assert fields["height"] == "6'-00\""
+    assert severities(report, "header.nonstandard") == {"warn"}
+    assert "header.unreadable" not in {f.rule for f in report.findings}
+
+
+def test_v01_payload_with_aamva_file_type_and_record_separator():
+    report = validate_payload(v01_payload(file_type="AAMVA", separator="\x1e"), TODAY)
+    assert report.parsed is True and report.standard_format is False
+    assert report.to_json()["header"]["file_type"] == "AAMVA"
+    assert report.fields["last_name"] == "SAMPLE"
+    assert severities(report, "header.nonstandard") == {"warn"}
+
+
+@pytest.mark.parametrize("shift", [1, -1])
+def test_v01_designator_one_byte_off_still_parses(shift):
+    report = validate_payload(v01_payload(shift=shift), TODAY)
+    assert report.parsed is True
+    assert report.fields["last_name"] == "SAMPLE"
+    assert report.fields["date_of_birth"] == "1978-09-28"
+    messages = [f.message for f in report.findings if f.rule == "structure.designator"]
+    assert any("subfile starts at byte 29" in m for m in messages), messages
+
+
+def test_v01_header_followed_by_garbage_is_unreadable():
+    report = validate_payload("@\n\x1c\rANSI 6360050101" + "garbage!!", TODAY)
+    assert report.parsed is False
+    assert [(f.rule, f.severity) for f in report.findings] == [("header.unreadable", "fail")]
+
+
+def test_version_10_payload_is_not_read_as_v01():
+    report = validate_payload(payload(), TODAY)
+    assert report.standard_format is True
+    header = report.to_json()["header"]
+    assert header["aamva_version"] == 10 and header["jurisdiction_version"] == 0
+    assert "header.nonstandard" not in {f.rule for f in report.findings}
+
+
+# -- optional dates and flags ---------------------------------------------------
+
+
+def test_all_zero_optional_date_is_not_a_finding():
+    report = validate_payload(payload(add=[("DDC", "00000000")]), TODAY)
+    assert not [f for f in report.findings if f.element == "DDC"]
+
+
+def test_malformed_optional_date_warns():
+    report = validate_payload(payload(add=[("DDB", "06012")]), TODAY)
+    assert severities(report, "format.date", "DDB") == {"warn"}
+    assert not [f for f in report.findings if f.severity == "fail"]
+
+
+@pytest.mark.parametrize("element", ["DBB", "DBA", "DBD"])
+def test_malformed_identity_date_still_fails(element):
+    report = validate_payload(payload(overrides={element: "06012"}), TODAY)
+    assert severities(report, "format.date", element) == {"fail"}
+
+
+def test_all_zero_birth_date_still_fails():
+    report = validate_payload(payload(overrides={"DBB": "00000000"}), TODAY)
+    assert severities(report, "format.date", "DBB") == {"fail"}
+
+
+@pytest.mark.parametrize("flag", ["DDD", "DDK", "DDL"])
+@pytest.mark.parametrize("value", ["1", "0", "N", ""])
+def test_flag_does_not_apply_values_are_accepted(flag, value):
+    report = validate_payload(payload(add=[(flag, value)]), TODAY)
+    assert (f"format.{flag}", flag) not in rules(report)
+
+
+@pytest.mark.parametrize("flag", ["DDD", "DDK", "DDL"])
+def test_unknown_flag_value_still_warns(flag):
+    report = validate_payload(payload(add=[(flag, "X")]), TODAY)
+    assert severities(report, f"format.{flag}", flag) == {"warn"}
+
+
+def test_empty_eye_colour_warns_on_a_current_card_but_not_on_version_01():
+    report = validate_payload(payload(overrides={"DAY": ""}), TODAY)
+    assert ("format.DAY", "DAY") in rules(report)
+    legacy = validate_payload(v01_payload(elements="DAY   \n" + V01_ELEMENTS), TODAY)
+    assert ("format.DAY", "DAY") not in rules(legacy)
+
+
+@pytest.mark.parametrize("element_id", ["DAQ", "DCS", "DAC"])
+def test_empty_critical_element_fails(element_id):
+    report = validate_payload(payload(overrides={element_id: ""}), date(2026, 11, 30))
+    assert any(f.rule == "mandatory.missing" and f.element == element_id
+               and f.severity == "fail" for f in report.findings)
+
+
+@pytest.mark.parametrize("element_id", ["DBC", "DAJ", "DAU", "DCG", "DDA"])
+def test_empty_mandatory_element_still_warns(element_id):
+    report = validate_payload(payload(overrides={element_id: ""}), date(2026, 11, 30))
+    assert any(f.rule == f"format.{element_id}" for f in report.findings)

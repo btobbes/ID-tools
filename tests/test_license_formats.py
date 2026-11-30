@@ -294,3 +294,10 @@ def test_new_hampshire_legacy():
     # Made-up Eli Tannen, 4 July 1985: 07 + T,N + E + 85 + 04 + duplicate digit 1
     r = check_license_number("NH", "07TNE85041", last_name="Tannen", first_name="Eli", date_of_birth=date(1985, 7, 4))
     assert r.shape_ok and all(c.ok for c in r.encoded_checks)
+
+
+def test_montana_current_three_letter_shape_is_accepted():
+    result = check_license_number("MT", "AAB0000000000")
+    assert result.shape_ok is True
+    assert "3 letters + 10 digits" in result.matched_pattern
+    assert result.encoded_checks == ()

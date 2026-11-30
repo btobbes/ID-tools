@@ -217,5 +217,6 @@ If you change a warning string, update `tests/test_aamva.py` and the list in thi
 - The front-end files use no framework, no build step and no external requests, and never put API data into `innerHTML`. The data comes from OCR of images an attacker controls.
 - Face features are never stored. Do not add a column or file for them.
 - The model files in `idv/models/` are gitignored and pinned by SHA-256 in `idv/face.py`. Fetch them with `python -m idv fetch-models`.
-- Run `pytest` and, if the decision rules changed, `python examples/evaluate_idv.py <paired set>`; put the new numbers in `docs/IDV.md`.
+- `idv/plausible.py` may only demote a doubtful read to unread or partial. It must never produce a match, and a plausible different value must stay a mismatch.
+- Run `pytest` and, if the decision rules changed, `python examples/evaluate_examples.py paired <state dir>` on every paired set plus `specimens`; put the new numbers in `docs/IDV.md`. Rules shaped by a set's failures need a set they have not seen before the numbers mean anything.
 - Do not claim a check proves a card genuine. The limits section of `docs/IDV.md` is part of the product description; keep it current.

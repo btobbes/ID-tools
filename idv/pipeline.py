@@ -23,7 +23,8 @@ from aamva_pdf417.front_ocr import OcrError, read_front_details
 from idv import face as facelib
 from idv.aamva_rules import AamvaReport, validate_payload
 from idv.config import Settings
-from idv.guided import confirm_on_front, front_text_views
+from idv.guided import confirm_on_front, front_text_views, same_after_folding
+from idv.plausible import screen
 from idv.quality import MESSAGES, encode_jpeg
 from idv.store import IMAGE_KINDS, Store, iso
 
@@ -48,6 +49,7 @@ _FIELD_LABELS = {
     "issuer_state": "Issuing state",
 }
 _ADDRESS_FIELDS = {"street", "city", "state", "postal_code", "issuer_state"}
+_DESCRIPTORS = {"weight", "height", "eye_color", "hair_color"}
 SAME_PERSON_MIN = 0.20  # frontal selfie vs turned selfie; a turned head scores lower
 
 
@@ -269,6 +271,23 @@ def _consistency(store: Store, session_id: str, report: AamvaReport, ocr,
     comparison = compare_front_fields(ocr.fields, report.snapshot, ocr.confidences, ocr.contested)
     rows = [asdict(row) | {"method": "labelled"} for row in comparison.comparisons]
 
+    # A labelled read that cannot be a value of its field (a neighbouring label,
+    # a scrap of background print) is not evidence about the card. Treat it as
+    # not read, so it neither counts as a mismatch nor blocks the search below.
+    for row in rows:
+        if row["status"] in {"mismatch", "low_confidence"}:
+            verdict = screen(row["field"], row["front"], row["barcode"])
+            if verdict:
+                row.update(status=verdict, method="screened")
+
+    # A number that differs from the barcode only by characters OCR confuses
+    # on card fonts (I and 1, O and 0) is the same number.
+    for row in rows:
+        if (row["field"] == "license_number" and row["status"] == "partial_match"
+                and row["front"] and row["barcode"]
+                and same_after_folding(row["front"], row["barcode"])):
+            row.update(status="match", method="lookalike")
+
     # Second chance for fields the labelled OCR could not place: look for the
     # barcode's value anywhere on the front. This only ever confirms.
     open_fields = [row["field"] for row in rows
@@ -283,6 +302,7 @@ def _consistency(store: Store, session_id: str, report: AamvaReport, ocr,
             "issue_date": elements.get("DBD", ""),
             "last_name": report.fields.get("last_name") or "",
             "first_name": report.fields.get("first_name") or "",
+            "city": elements.get("DAI", ""),
         })
         for row in rows:
             if row["field"] in open_fields and guided.get(row["field"]):
@@ -315,6 +335,13 @@ def _consistency(store: Store, session_id: str, report: AamvaReport, ocr,
             "front_barcode_match", "consistency", "fail", "Front matches barcode",
             f"The front does not match the barcode on: {labels(mismatched)}.",
             impact="decline", data=data))
+    elif mismatched and groups <= _DESCRIPTORS and not unread_keys:
+        # Nobody alters only the weight. One misread digit in a physical
+        # descriptor, with every identity field agreeing, is not worth a queue slot.
+        checks.append(check(
+            "front_barcode_match", "consistency", "warn", "Front matches barcode",
+            f"Identity fields match. {labels(mismatched)} reads differently on the "
+            "front, which is most likely an OCR misread.", impact="none", data=data))
     elif mismatched:
         checks.append(check(
             "front_barcode_match", "consistency", "fail", "Front matches barcode",

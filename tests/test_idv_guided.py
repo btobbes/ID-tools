@@ -99,3 +99,28 @@ def test_front_text_views_feeds_confirm_on_front(tmp_path):
 
 def test_front_text_views_of_missing_file_is_empty(tmp_path):
     assert front_text_views(tmp_path / "missing.png") == []
+
+
+def test_city_found_when_every_word_is_printed():
+    assert confirm_on_front(["123 MAIN ST SAN JOSE CA"], {"city": "SAN JOSE"}) == {
+        "city": True}
+    assert confirm_on_front(["RICHMOND VA 23219"], {"city": "richmond"}) == {"city": True}
+
+
+def test_city_with_a_missing_word_is_false():
+    assert confirm_on_front(["123 MAIN ST SAN CA"], {"city": "SAN JOSE"}) == {"city": False}
+
+
+def test_city_must_be_whole_words():
+    assert confirm_on_front(["JOANNA ST"], {"city": "ANNA"}) == {"city": False}
+    assert confirm_on_front(["123 MAIN ST SANJOSE"], {"city": "SAN JOSE"}) == {"city": False}
+    # Three letters is too short to look for at all.
+    assert "city" not in confirm_on_front(["JOANNA ST"], {"city": "ANN"})
+
+
+def test_same_after_folding_treats_lookalikes_as_equal():
+    from idv.guided import same_after_folding
+
+    assert same_after_folding("16652240", "I6652240")
+    assert not same_after_folding("16652241", "I6652240")
+    assert not same_after_folding("", "")

@@ -57,6 +57,11 @@ def _squash(text: str) -> str:
     return re.sub(r"[^A-Z0-9/|!-]", "", text.upper())
 
 
+def same_after_folding(a: str, b: str) -> bool:
+    """True when two values differ only by characters OCR swaps on card fonts."""
+    return _squash(a).translate(_FOLD) == _squash(b).translate(_FOLD) != ""
+
+
 def _contains(haystacks: list[str], needle: str, *, fold: bool) -> bool:
     needle = _squash(needle)
     if len(needle) < 3:
@@ -94,7 +99,8 @@ def confirm_on_front(texts: list[str], barcode_fields: dict[str, str]) -> dict[s
 
     ``barcode_fields`` holds ``license_number``, ``date_of_birth``,
     ``expiration_date``, ``issue_date`` (dates as encoded, MMDDCCYY) and
-    ``last_name`` / ``first_name``. Missing or empty values are skipped.
+    ``last_name`` / ``first_name`` and ``city``. Missing or empty values are
+    skipped.
     """
     found: dict[str, bool] = {}
     if not texts:
@@ -114,4 +120,8 @@ def confirm_on_front(texts: list[str], barcode_fields: dict[str, str]) -> dict[s
             all(_word_present(part, words) for part in re.findall(r"[A-Z]+", name.upper()))
             for name in names
         )
+    city = [word for word in re.findall(r"[A-Z]+", (barcode_fields.get("city") or "").upper())]
+    if city and sum(map(len, city)) >= 4:
+        words = {word for text in texts for word in re.findall(r"[A-Z]+", text.upper())}
+        found["city"] = all(word in words for word in city)
     return found

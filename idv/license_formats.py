@@ -217,6 +217,10 @@ STATE_PATTERNS: dict[str, tuple[tuple[str, str], ...]] = {
     # NTSI (1 letter + 8; 13; 9; 14); StarPoint (13 characters or 9); Skyhigh (9 or 13, and
     # the 13-digit birth-date layout; older numbers were the SSN or SSN + 0000).
     "MT": (
+        # Current shape. Not in NTSI/StarPoint/Skyhigh; seen on a Montana CDL
+        # number recorded in 2026 and described as the current format in
+        # reports/CDL verification.md.
+        (r"[A-Z]{3}\d{10}", "3 letters + 10 digits (current; single source)"),
         (r"\d{9}", "9 digits"),
         (r"\d{13}", "13 digits (legacy, encodes birth date)"),
         (r"[A-Z]\d{8}", "1 letter + 8 digits (single source: NTSI)"),

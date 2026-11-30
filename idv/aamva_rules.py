@@ -114,6 +114,7 @@ _DRIVER_ONLY = ("DCA", "DCB", "DCD")
 _CRITICAL = {"DAQ", "DBB", "DBA", "DCS", "DAC", "DAA", "DCT"}
 
 _DATE_IDS = ("DBA", "DBD", "DBB", "DDB", "DDC", "DDH", "DDI", "DDJ")
+_IDENTITY_DATES = {"DBA", "DBD", "DBB"}
 _NO_VALUE = {"NONE", "UNAVL"}
 # ANSI D-20 codes. The lists are not printed in the card design standard;
 # these are the values open-source AAMVA parsers accept.
@@ -181,23 +182,88 @@ def add_years(start: date, years: int) -> tuple[date, ...]:
         return (date(start.year + years, 2, 28), date(start.year + years, 3, 1))
 
 
+# AAMVA DL/ID-2000 (version 01) and earlier: the header has no jurisdiction
+# version field, so it is 19 bytes and the first designator starts at byte 19.
+# Cards of that era also used the file type "AAMVA" (Connecticut, Maryland) and
+# a file separator 0x1C where later editions use the record separator 0x1E
+# (South Carolina's own specimen barcode does).
+_V01_HEADER = re.compile(
+    r"^@\n(?P<separator>[\x1e\x1c])\r(?P<file_type>ANSI |AAMVA)(?P<iin>\d{6})"
+    r"(?P<version>0[01])(?P<entries>\d{2})(?=(?:DL|ID|Z[A-Z])\d{8})",
+    re.DOTALL,
+)
+_V01_HEADER_LENGTH = 19
+
+
+def _read_v01(text: str) -> BarcodeSnapshot | None:
+    """Recover the elements of a version 00/01 payload, or None if it is not one."""
+    match = _V01_HEADER.match(text)
+    if match is None:
+        return None
+    warnings = ["version 01 header: 19 bytes, no jurisdiction version field"]
+    if match["file_type"] != "ANSI ":
+        warnings.append(f"file type is {match['file_type']!r}, later editions use 'ANSI '")
+    if match["separator"] != "\x1e":
+        warnings.append("record separator is 0x1C, later editions use 0x1E")
+    body = None
+    for index in range(int(match["entries"])):
+        start = _V01_HEADER_LENGTH + 10 * index
+        chunk = text[start : start + 10]
+        if chunk[:2] not in {"DL", "ID"} or not chunk[2:].isdigit():
+            continue
+        offset, length = int(chunk[2:6]), int(chunk[6:10])
+        # Offsets of this era are often one or two bytes out, so look for the
+        # subfile type near the stated offset before trusting it.
+        found = text.find(chunk[:2], max(offset - 2, _V01_HEADER_LENGTH + 10), offset + 4)
+        if found < 0:
+            warnings.append(f"{chunk[:2]} designator points at byte {offset}, where no "
+                            f"{chunk[:2]} subfile starts")
+            continue
+        if found != offset:
+            warnings.append(f"{chunk[:2]} designator says byte {offset}; the subfile "
+                            f"starts at byte {found}")
+        body = text[found + 2 : found + max(length, 2)]
+        break
+    if body is None:
+        scan = re.search(r"(?:DL|ID)(?=[A-Z]{3})", text[_V01_HEADER_LENGTH:])
+        if scan is None:
+            return None
+        body = text[_V01_HEADER_LENGTH + scan.end():]
+        warnings.append("no usable designator; recovered the subfile by scanning")
+    elements = []
+    for line in body.split("\r")[0].split("\n"):
+        if len(line) >= 3 and re.fullmatch(r"[A-Z]{3}", line[:3]):
+            elements.append((line[:3], line[3:]))
+        elif line.strip():
+            warnings.append(f"malformed data element {line[:12]!r}")
+    if not elements:
+        return None
+    return BarcodeSnapshot(iin=match["iin"], file_type=match["file_type"],
+                           elements=tuple(elements), warnings=tuple(warnings),
+                           standard_format=False)
+
+
 def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaReport:
     today = today or date.today()
     try:
         snapshot = inspect_barcode_payload(payload)
     except AamvaError as exc:
-        report = AamvaReport(parsed=False)
-        report.findings.append(
-            Finding("header.unreadable", None, "fail",
-                    f"The barcode text is not an AAMVA payload: {exc}.", D1)
-        )
-        return report
+        text = payload.decode("iso-8859-1") if isinstance(payload, bytes) else payload
+        snapshot = _read_v01(text)
+        if snapshot is None:
+            report = AamvaReport(parsed=False)
+            report.findings.append(
+                Finding("header.unreadable", None, "fail",
+                        f"The barcode text is not an AAMVA payload: {exc}.", D1)
+            )
+            return report
 
     report = AamvaReport(parsed=True, standard_format=snapshot.standard_format,
                          issuer=snapshot.issuer, snapshot=snapshot)
     add = report.findings.append
     text = payload.decode("iso-8859-1") if isinstance(payload, bytes) else payload
     version = int(text[15:17]) if text[15:17].isdigit() else -1
+    legacy = not snapshot.standard_format and version < 2
     subfile_type = _subfile_type(text, snapshot)
     report.subfile_type = subfile_type
     report.document_type = _TYPES.get(subfile_type or "", "unknown")
@@ -206,8 +272,10 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
         "file_type": snapshot.file_type,
         "aamva_version": version,
         "aamva_version_name": AAMVA_VERSIONS.get(version),
-        "jurisdiction_version": int(text[17:19]) if text[17:19].isdigit() else None,
-        "entry_count": int(text[19:21]) if text[19:21].isdigit() else None,
+        "jurisdiction_version": (int(text[17:19]) if text[17:19].isdigit() and not legacy
+                                 else None),
+        "entry_count": (int(text[17:19]) if legacy and text[17:19].isdigit()
+                        else int(text[19:21]) if text[19:21].isdigit() else None),
         "subfile_type": subfile_type,
         "byte_length": len(text),
     }
@@ -219,8 +287,9 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
     # -- header and structure --------------------------------------------
     if not snapshot.standard_format:
         add(Finding("header.nonstandard", None, "warn",
-                    f"The header uses file type {snapshot.file_type!r} and non-standard "
-                    "separators; this is a pre-2000 style layout.", D1))
+                    f"The header (file type {snapshot.file_type!r}) follows the AAMVA "
+                    "DL/ID-2000 layout or earlier, which later editions replaced. No "
+                    "card issued to that edition should still be valid.", D1))
     for warning in snapshot.warnings:
         rule = "issuer.address_state" if warning.startswith("IIN ") else "structure.designator"
         add(Finding(rule, "DAJ" if rule.startswith("issuer") else None, "warn",
@@ -270,11 +339,14 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
     else:
         required = _CORE
     for element_id in required:
-        if element_id not in values:
+        if not values.get(element_id):
             severity = "fail" if element_id in _CRITICAL else "warn"
+            if element_id in values and severity == "warn":
+                continue  # an empty non-critical element is reported by its format rule
+            state = "is empty" if element_id in values else "is missing"
             add(Finding("mandatory.missing", element_id, severity,
                         f"Mandatory element {element_id} ({element_name(element_id)}) "
-                        f"is missing for AAMVA version {version:02d}.", D3))
+                        f"{state} for AAMVA version {version:02d}.", D3))
     if version < 2 and not ({"DAA"} & values.keys() or {"DCS", "DAB"} & values.keys()):
         add(Finding("mandatory.missing", "DAA", "fail",
                     "No name element (DAA) is present.", "AAMVA DL/ID-2000, Annex D"))
@@ -296,6 +368,8 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
             add(Finding("format.charset", element_id, "warn",
                         f"{element_id} contains control characters.", table))
         if element_id in _DATE_IDS:
+            if element_id not in _IDENTITY_DATES and not value.strip("0 "):
+                continue  # an all-zero optional date is how issuers write "none"
             parsed = parse_date(value, year_first=year_first)
             if parsed is None:
                 swapped = parse_date(value, year_first=not year_first)
@@ -306,7 +380,11 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
                                 f"{expected} order this issuer should use.", table))
                     parsed = swapped
                 else:
-                    add(Finding("format.date", element_id, "fail",
+                    # Issuers often truncate or pad the card revision and
+                    # endorsement dates; only the dates that identify the
+                    # holder and the document's validity are worth a review.
+                    add(Finding("format.date", element_id,
+                                "fail" if element_id in _IDENTITY_DATES else "warn",
                                 f"{element_id} is {value!r}, which is not a valid "
                                 f"{expected} date.", table))
             if parsed is not None:
@@ -316,6 +394,8 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
         value = values.get(element_id)
         if value is None or value.upper() in _NO_VALUE or ok:
             return
+        if value == "" and legacy:
+            return  # DL/ID-2000 cards space-fill elements they do not use
         add(Finding(f"format.{element_id}", element_id, severity,
                     message.format(value=value), ELEMENTS[element_id][3]))
 
@@ -347,7 +427,10 @@ def validate_payload(payload: str | bytes, today: date | None = None) -> AamvaRe
     expect("DDA", v("DDA", "").upper() in {"F", "N"},
            "DDA (compliance type) is {value!r}; allowed values are F or N.")
     for flag in ("DDD", "DDK", "DDL"):
-        expect(flag, v(flag) == "1", flag + " is {value!r}; the only defined value is 1.")
+        # The standard defines only 1 (the element is otherwise left out), but
+        # Virginia, Arkansas and others write 0 or N for "does not apply".
+        expect(flag, v(flag, "").upper() in {"1", "0", "N", ""},
+               flag + " is {value!r}; the only defined value is 1.")
     for weight in ("DAW", "DAX"):
         expect(weight, bool(re.fullmatch(r"\d{1,3}", v(weight, ""))),
                weight + " (weight) is {value!r}; it must be up to three digits.")
@@ -449,7 +532,7 @@ def _fields(values: dict[str, str], dates: dict[str, date], report: AamvaReport,
         parts = [part.strip() for part in (full.split(",") if "," in full else full.split())]
         if "," in full:
             last, first = parts[0], (parts[1] if len(parts) > 1 else None)
-            middle = " ".join(parts[2:]) or None
+            middle = " ".join(part for part in parts[2:] if part) or None
         elif parts:
             first, last = parts[0], parts[-1]
             middle = " ".join(parts[1:-1]) or None
@@ -462,6 +545,8 @@ def _fields(values: dict[str, str], dates: dict[str, date], report: AamvaReport,
     if height and (match := re.fullmatch(r"(\d{3}) in", height, re.I)):
         inches = int(match.group(1))
         height = f"{inches // 12}'-{inches % 12:02d}\""
+    elif height and version < 2 and (match := re.fullmatch(r"([3-8])(0\d|1[01])", height)):
+        height = f"{match.group(1)}'-{match.group(2)}\""  # DL/ID-2000: feet then inches
     postal = re.sub(r"\s+", "", text("DAK") or "")
     if re.fullmatch(r"\d{9}", postal):
         postal = postal[:5] if postal.endswith("0000") else f"{postal[:5]}-{postal[5:]}"

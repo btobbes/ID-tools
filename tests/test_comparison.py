@@ -558,3 +558,11 @@ def test_field_vote_prefers_majority_and_real_dates():
         [({"issue_date": "01/15/2905"}, {"issue_date": 80.0})]
     )
     assert contested == ("issue_date",)
+
+
+def test_impossible_separated_date_does_not_crash():
+    from aamva_pdf417.comparison import _normalize_date
+
+    assert _normalize_date("49/12/2020") == "49122020"
+    assert _normalize_date("2020-13-40") == "20201340"
+    assert _normalize_date("31.02.2020") == "31022020"
