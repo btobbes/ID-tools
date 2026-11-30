@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex, nofollow">
+<title>Verify your identity</title>
+<link rel="stylesheet" href="/static/capture/capture.css">
+<script src="/static/capture/capture.js" defer></script>
+</head>
+<body>
+<div id="app" class="app">
+  <header class="topbar">
+    <div class="progress" id="progress" hidden>
+      <span class="progress-label" id="progress-label">Step 1 of 4</span>
+      <ol class="progress-bars" aria-hidden="true">
+        <li></li><li></li><li></li><li></li>
+      </ol>
+    </div>
+    <button type="button" class="icon-btn close-btn" id="close-btn" aria-label="Close verification">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <div class="alert" id="alert" role="alert" hidden>
+    <p id="alert-text"></p>
+    <button type="button" class="btn btn-small" id="alert-retry">Try again</button>
+  </div>
+
+  <main class="main">
+    <!-- Loading -->
+    <section class="screen screen-center" data-screen="loading" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="muted" role="status">Loading</p>
+    </section>
+
+    <!-- Generic message (expired, error, paused) -->
+    <section class="screen screen-center" data-screen="message" hidden>
+      <div class="icon-circle" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6M12 16.5v.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <h1 class="title" id="message-title" tabindex="-1"></h1>
+      <p class="lead" id="message-text"></p>
+      <button type="button" class="btn btn-primary" id="message-action" hidden></button>
+    </section>
+
+    <!-- Welcome and consent -->
+    <section class="screen screen-scroll" data-screen="welcome" hidden>
+      <h1 class="title" tabindex="-1">Verify your identity</h1>
+      <p class="lead">This takes about two minutes. Have your driver's license or ID card ready.</p>
+      <ul class="step-list">
+        <li>
+          <svg class="step-icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="45" height="29" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="14" cy="14" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6.5 25c1.5-4 4.5-5.5 7.5-5.5s6 1.5 7.5 5.5M26 11h14M26 16h14M26 21h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>Photo of the front of your ID</span>
+        </li>
+        <li>
+          <svg class="step-icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="45" height="29" rx="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10v13M11 10v13M13.5 10v13M17 10v13M20 10v13M22.5 10v13M26 10v13M29 10v13M32 10v13M35.5 10v13M38 10v13M40.5 10v13" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span>Photo of the back of your ID</span>
+        </li>
+        <li>
+          <svg class="step-icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false"><ellipse cx="24" cy="15" rx="9" ry="11.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 12.5v1M28 12.5v1M20.5 19.5c2 1.6 5 1.6 7 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>A selfie, then one with your head turned</span>
+        </li>
+      </ul>
+      <div class="consent" id="consent-block" hidden>
+        <h2 class="subtitle" id="consent-heading">Your consent</h2>
+        <div class="consent-text" id="consent-text" tabindex="0" role="region" aria-labelledby="consent-heading"></div>
+        <label class="check">
+          <input type="checkbox" id="consent-check">
+          <span>I agree</span>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-primary btn-block" id="welcome-continue">Start</button>
+      </div>
+    </section>
+
+    <!-- Capture (live camera, upload fallback, and still preview) -->
+    <section class="screen screen-capture" data-screen="capture" hidden>
+      <div class="cap-head">
+        <h1 class="cap-title" id="cap-title" tabindex="-1"></h1>
+        <p class="cap-instruction" id="cap-instruction"></p>
+      </div>
+      <div class="viewport" id="viewport">
+        <video id="video" playsinline muted autoplay></video>
+        <div class="guide" id="guide" aria-hidden="true"></div>
+        <div class="turn-cue" id="turn-cue" aria-hidden="true" hidden>
+          <svg viewBox="0 0 48 48" width="56" height="56" focusable="false"><path d="M30 10L16 24l14 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="countdown" id="countdown" aria-hidden="true" hidden></div>
+        <p class="hint" id="hint" aria-live="polite"></p>
+        <p class="badge" id="barcode-badge" hidden>Barcode detected</p>
+        <button type="button" class="icon-btn cam-switch" id="cam-switch" aria-label="Switch camera" hidden>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 13.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M14.5 9.5v2h-2M9.5 16.5v-2h2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <img class="still" id="still" alt="" hidden>
+        <div class="fallback" id="fallback" hidden>
+          <p class="fallback-title" id="fallback-title"></p>
+          <p class="fallback-text" id="fallback-text"></p>
+          <button type="button" class="btn btn-primary btn-block" id="file-btn">Take or choose a photo</button>
+          <button type="button" class="btn btn-secondary btn-block" id="camera-retry">Try camera again</button>
+        </div>
+        <div class="notice" id="notice" role="alert" hidden></div>
+      </div>
+      <input type="file" id="file-input" class="visually-hidden" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
+      <div class="controls" id="live-controls">
+        <p class="attempts" id="attempts"></p>
+        <button type="button" class="shutter" id="shutter" aria-label="Take photo"><span aria-hidden="true"></span></button>
+        <span class="controls-spacer" aria-hidden="true"></span>
+      </div>
+      <div class="controls controls-split" id="preview-controls" hidden>
+        <button type="button" class="btn btn-secondary" id="retake-btn">Retake</button>
+        <button type="button" class="btn btn-primary" id="use-btn">Use photo</button>
+      </div>
+    </section>
+
+    <!-- Review -->
+    <section class="screen screen-scroll" data-screen="review" hidden>
+      <h1 class="title" tabindex="-1">Check and submit</h1>
+      <p class="lead">These photos will be sent for verification.</p>
+      <ul class="review-list" id="review-list"></ul>
+      <div class="actions">
+        <button type="button" class="btn btn-primary btn-block" id="submit-btn">Submit</button>
+      </div>
+    </section>
+
+    <!-- Processing -->
+    <section class="screen screen-center" data-screen="processing" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <h1 class="title" tabindex="-1">Sending your verification</h1>
+      <p class="lead" role="status">This usually takes a few seconds. Please keep this page open.</p>
+    </section>
+
+    <!-- Done -->
+    <section class="screen screen-center" data-screen="done" hidden>
+      <div class="icon-circle icon-circle-accent" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <h1 class="title" tabindex="-1">Thanks, your verification was submitted</h1>
+      <p class="lead" id="done-text">You can close this window now.</p>
+    </section>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Acme Rentals: create your account</title>
+<style>
+  :root { --brand: #0f766e; --text: #1f2937; --muted: #4b5563; --border: #e5e7eb; --bg: #f8fafc; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: var(--text); background: var(--bg); line-height: 1.5; }
+  header { background: #fff; border-bottom: 1px solid var(--border); }
+  .bar { max-width: 1040px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; gap: 10px; }
+  .logo { width: 28px; height: 28px; border-radius: 6px; background: var(--brand); }
+  .brand { font-weight: 700; font-size: 18px; }
+  .tag { margin-left: auto; font-size: 13px; color: var(--muted); }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 900px) { main { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
+  .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  ol.steps { margin: 0 0 18px; padding-left: 20px; color: var(--muted); }
+  .done { color: var(--brand); font-weight: 600; }
+  .muted-step { color: #9ca3af; }
+  fieldset { border: 0; padding: 0; margin: 0 0 16px; display: flex; gap: 16px; flex-wrap: wrap; }
+  legend { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+  label.radio { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 15px; }
+  button.primary { min-height: 48px; padding: 12px 22px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary:disabled { opacity: 0.6; cursor: progress; }
+  button:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
+  #status { margin-top: 14px; min-height: 1.5em; }
+  #status.error { color: #b91c1c; }
+  #inline-host { margin-top: 18px; height: 720px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  pre { margin: 0; padding: 14px; background: #0f172a; color: #e2e8f0; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+  #log { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 1px solid var(--border); border-radius: 8px; }
+  #log li { padding: 6px 10px; border-bottom: 1px solid var(--border); word-break: break-all; }
+  #log li:last-child { border-bottom: 0; }
+  #log .t { color: #6b7280; margin-right: 8px; }
+  #log .empty { color: #9ca3af; }
+  .side { display: flex; flex-direction: column; gap: 24px; }
+  .note { font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="logo" aria-hidden="true"></div>
+    <span class="brand">Acme Rentals</span>
+    <span class="tag">Demo customer site</span>
+  </div>
+</header>
+<main>
+  <section class="card" aria-labelledby="signup-title">
+    <h1 id="signup-title">Verify your identity to continue</h1>
+    <p>To rent a car with Acme you need a verified driver's license. It takes about two minutes.</p>
+    <ol class="steps">
+      <li class="done">Account details</li>
+      <li class="done">Payment method</li>
+      <li>Identity verification</li>
+      <li class="muted-step">Pick up your car</li>
+    </ol>
+    <fieldset>
+      <legend>Show the verification as</legend>
+      <label class="radio"><input type="radio" name="mode" value="modal" checked> Pop-up</label>
+      <label class="radio"><input type="radio" name="mode" value="inline"> Inline on the page</label>
+    </fieldset>
+    <button type="button" class="primary" id="start">Verify my identity</button>
+    <p id="status" role="status"></p>
+    <div id="inline-host" hidden></div>
+  </section>
+
+  <div class="side">
+    <section class="card" aria-labelledby="snippet-title">
+      <h2 id="snippet-title">Embed snippet</h2>
+      <p class="note">Your server creates a session with <code>POST /v1/sessions</code> and passes its <code>url</code> to the page.</p>
+      <pre><code id="snippet"></code></pre>
+    </section>
+    <section class="card" aria-labelledby="log-title">
+      <h2 id="log-title">Events received</h2>
+      <ul id="log" aria-live="polite"><li class="empty">No events yet.</li></ul>
+    </section>
+  </div>
+</main>
+<script src="/embed.js"></script>
+<script>
+(function () {
+  "use strict";
+  var base = window.location.origin;
+  var startBtn = document.getElementById("start");
+  var statusEl = document.getElementById("status");
+  var logEl = document.getElementById("log");
+  var host = document.getElementById("inline-host");
+  var flow = null;
+
+  document.getElementById("snippet").textContent = [
+    '<script src="' + base + '/embed.js"><\/script>',
+    '<div id="idv"></div>',
+    '<script>',
+    '  const flow = IDV.open({',
+    '    url: sessionUrlFromYourServer,  // `url` from POST /v1/sessions',
+    '    container: "#idv",              // optional; omit for a pop-up',
+    '    onEvent: (e) => console.log(e.type),',
+    '    onComplete: (e) => { /* ask your server for the decision */ }',
+    '  });',
+    '<\/script>'
+  ].join("\n");
+
+  function log(evt) {
+    var empty = logEl.querySelector(".empty");
+    if (empty) empty.remove();
+    var li = document.createElement("li");
+    var t = document.createElement("span");
+    t.className = "t";
+    t.textContent = new Date().toLocaleTimeString();
+    li.appendChild(t);
+    li.appendChild(document.createTextNode(JSON.stringify(evt)));
+    logEl.insertBefore(li, logEl.firstChild);
+  }
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.className = isError ? "error" : "";
+  }
+
+  function mode() {
+    var checked = document.querySelector('input[name="mode"]:checked');
+    return checked ? checked.value : "modal";
+  }
+
+  startBtn.addEventListener("click", function () {
+    if (flow) { flow.close(); flow = null; }
+    host.hidden = true;
+    host.textContent = "";
+    startBtn.disabled = true;
+    setStatus("Starting verification");
+    fetch("/demo/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .then(function (res) {
+        if (!res.ok) throw new Error("Could not start a session (HTTP " + res.status + ")");
+        return res.json();
+      })
+      .then(function (session) {
+        log({ demo: "session created", id: session.id, status: session.status });
+        var inline = mode() === "inline";
+        if (inline) host.hidden = false;
+        flow = IDV.open({
+          url: session.url,
+          container: inline ? host : undefined,
+          onEvent: function (e) {
+            log(e);
+            if (e.type === "idv.closed") {
+              setStatus("Verification closed. You can start again at any time.");
+              if (inline && flow) { flow.close(); flow = null; host.hidden = true; }
+            }
+            if (e.type === "idv.error") setStatus(e.message || "Something went wrong.", true);
+          },
+          onComplete: function () {
+            setStatus("Thanks. We are checking your documents and will email you when your account is ready.");
+          }
+        });
+        setStatus(inline ? "Verification shown below." : "");
+      })
+      .catch(function (err) {
+        setStatus(err.message, true);
+      })
+      .then(function () { startBtn.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>

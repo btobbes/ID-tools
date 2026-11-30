@@ -5,8 +5,9 @@ AAMVA driver license and identification card PDF417 barcodes. It can encode a
 payload as an image, decode an image back to text, parse or build an AAMVA
 payload, and report on its header, subfiles, elements, and warnings.
 
-This project works with barcode payloads and images; it is not a card scanner
-or an identity-verification system. In particular, a successful encode/decode
+The `aamva_pdf417` package works with barcode payloads and images; on its own it
+is not a card scanner or an identity-verification system (the `idv/` package
+described below builds one on top of it). In particular, a successful encode/decode
 round trip only means that the image contains the same payload text. It does
 not establish that a physical card is genuine. The project does not create or
 verify jurisdiction signatures. Image placement is for synthetic
@@ -36,6 +37,20 @@ region. The decoder tries fallback readers and overlapping image regions if
 the first reader finds nothing, but this is best-effort and does not guarantee
 that a card photograph can be decoded. Image placement is restricted to
 synthetic/demo images.
+
+## Identity verification service (`idv/`)
+
+`idv/` builds a full ID-verification MVP on this library: an embeddable
+capture flow, AAMVA validation, front-to-barcode matching, selfie face match
+with a head-turn liveness challenge, signed webhooks and an admin review
+portal. See [docs/IDV.md](docs/IDV.md) for how to run it, what it checks, what
+has been measured and what it does not do, and [docs/API.md](docs/API.md) for
+the API contract.
+
+```bash
+python -m idv fetch-models
+python -m idv serve
+```
 
 ## Requirements and setup
 

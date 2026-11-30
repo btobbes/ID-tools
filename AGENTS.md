@@ -206,3 +206,16 @@ The scan runs only when no designator produced a subfile. An in-range designator
 Run `pytest` from the repo root before you stop. Barcode tests and `exercise_functions` call the real encoder and decoder. Parser tests do not. Structured read is implemented, extraction requires a crop box, and synthetic image insertion is implemented. Keep tests aligned with these behaviors.
 
 If you change a warning string, update `tests/test_aamva.py` and the list in this file together. If you change encode defaults, the barcode tests have to pass with the new values. If a library upgrade changes decoded text, pin the old version back or show the byte difference. Do not loosen an equality check to hide it.
+
+## The `idv/` service
+
+`idv/` is a separate package: an ID-verification service (FastAPI, SQLite) that uses `aamva_pdf417` for decoding, parsing and front OCR. The rules above about `aamva_pdf417` still hold: do not weaken `parse_payload`, `decode_barcode` or the comparison statuses to make an `idv` check pass. Read `docs/IDV.md` and `docs/API.md` before changing it.
+
+- `docs/API.md` is the contract between the backend, the capture app in `idv/static/capture/`, and the admin portal in `idv/static/admin/`. Change the contract and both sides together.
+- Every check in `idv/pipeline.py` carries an `impact` of `decline`, `review` or `none`, and `decide` is mechanical. Change a decision by changing a check's impact, never by special-casing `decide`.
+- `idv/guided.py` may only confirm a field. It must never turn a labelled `mismatch` into a match.
+- The front-end files use no framework, no build step and no external requests, and never put API data into `innerHTML`. The data comes from OCR of images an attacker controls.
+- Face features are never stored. Do not add a column or file for them.
+- The model files in `idv/models/` are gitignored and pinned by SHA-256 in `idv/face.py`. Fetch them with `python -m idv fetch-models`.
+- Run `pytest` and, if the decision rules changed, `python examples/evaluate_idv.py <paired set>`; put the new numbers in `docs/IDV.md`.
+- Do not claim a check proves a card genuine. The limits section of `docs/IDV.md` is part of the product description; keep it current.
