@@ -32,15 +32,17 @@ def verify(secret: str, body: bytes, header: str, now: float | None = None) -> b
         timestamp = int(parts["t"])
     except (KeyError, ValueError):
         return False
-    if abs((now or time.time()) - timestamp) > TOLERANCE_SECONDS:
+    current = time.time() if now is None else now
+    if abs(current - timestamp) > TOLERANCE_SECONDS:
         return False
     expected = sign(secret, body, timestamp).split("v1=")[1]
-    return hmac.compare_digest(expected, parts.get("v1", ""))
+    # Compare bytes: compare_digest raises on non-ASCII str input.
+    return hmac.compare_digest(expected.encode(), parts.get("v1", "").encode())
 
 
 def deliver(url: str, secret: str, event_type: str, session: dict[str, Any],
             on_done=None) -> threading.Thread:
-    """POST the event on a background thread, retrying twice on failure."""
+    """POST the event on a background thread, making up to three attempts."""
     payload = {"id": "evt_" + secrets.token_hex(12), "type": event_type,
                "created_at": iso(), "data": {"session": session}}
     body = json.dumps(payload, separators=(",", ":")).encode()
@@ -58,7 +60,8 @@ def deliver(url: str, secret: str, event_type: str, session: dict[str, Any],
                     break
             except httpx.HTTPError as exc:
                 status = type(exc).__name__
-            time.sleep(2 ** attempt)
+            if attempt < 2:
+                time.sleep(2 ** attempt)
         log.info("webhook %s to %s: %s", event_type, url, status)
         if on_done:
             on_done(status)

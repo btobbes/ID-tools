@@ -29,7 +29,6 @@ MESSAGES = {
     "too_blurry": "The photo is blurry. Hold steady and let the camera focus.",
     "too_dark": "The photo is too dark. Find better light.",
     "too_bright": "The photo is washed out. Move away from direct light.",
-    "glare": "There is glare on the card. Tilt it slightly to remove reflections.",
     "no_face": "We couldn't find a face. Make sure it is fully in view and well lit.",
     "multiple_faces": "More than one face is in view. Make sure only you are in the photo.",
     "face_too_small": "Move closer so your face fills the oval.",

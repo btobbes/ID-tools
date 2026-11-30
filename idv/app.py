@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from aamva_pdf417.barcode import DecodeError, decode_barcode
 from idv import face as facelib
@@ -52,6 +54,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_error(_request: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse({"error": {"code": exc.code, "message": exc.message}},
                             status_code=exc.status)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "error")
+        return JSONResponse({"error": {"code": code, "message": str(exc.detail)}},
+                            status_code=exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(part) for part in first.get("loc", ())[1:])
+        message = f"{where}: {first.get('msg', 'invalid value')}" if where else "invalid request"
+        return JSONResponse({"error": {"code": "invalid_request", "message": message}},
+                            status_code=400)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -193,7 +209,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         steps = {kind: {**step, "payload": None}
                  for kind, step in (session["steps"] or {}).items()}
         store.update_session(session_id, status="redacted", result=kept, consent=consent,
-                             steps=steps, name=None, doc_number=None, doc_key=None,
+                             steps=steps, name=None, state=None, doc_number=None, doc_key=None,
                              reference_id=session["reference_id"], face_similarity=None)
         store.add_event(session_id, "session.redacted", {"by": actor})
         return public_result(get_or_404(session_id))
@@ -386,8 +402,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             prepared = prepare_image(file.file.read(12 * 1024 * 1024 + 1))
         except ImageRejected as exc:
-            session["steps"][kind] = {**step, "attempts": attempt}
-            store.update_session(session["id"], steps=session["steps"])
+            store.update_step(session["id"], kind, {**step, "attempts": attempt})
             return {"accepted": False, "kind": kind, "attempt": attempt,
                     "attempts_left": max(0, settings.max_attempts - attempt),
                     "issues": [{**issue("unreadable_image"), "message": f"{exc}".capitalize()
@@ -395,12 +410,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = store.save_image(session["id"], kind, prepared.data, prepared.suffix)
         issues, facts = precheck(kind, prepared, path, session, source)
         accepted = not issues or attempt >= settings.max_attempts
-        session["steps"][kind] = {
+        store.update_step(session["id"], kind, {
             "captured": accepted, "attempts": attempt, "issues": issues, "source": source,
             "metrics": {**prepared.metrics, "width": prepared.width,
                         "height": prepared.height}, **facts,
-        }
-        store.update_session(session["id"], steps=session["steps"], status="in_progress")
+        })
         store.add_event(session["id"], "image.uploaded",
                         {"kind": kind, "attempt": attempt, "accepted": accepted,
                          "issues": issues, "source": source})

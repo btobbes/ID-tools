@@ -98,9 +98,9 @@ When `accepted` is false the user should retake. When `attempts_left` reaches 0
 the server accepts the last image anyway (`accepted: true`, issues still
 listed) so a user is never stuck; the problem is then flagged for review.
 
-Issue codes: `too_small`, `too_blurry`, `too_dark`, `too_bright`, `glare`,
+Issue codes: `too_small`, `too_blurry`, `too_dark`, `too_bright`,
 `no_face`, `multiple_faces`, `face_too_small`, `barcode_not_found`,
-`head_not_turned`, `unreadable_image`.
+`head_not_straight`, `head_not_turned`, `unreadable_image`.
 
 ### POST /capture/v1/submit
 
@@ -109,7 +109,7 @@ Requires front, back, selfie and selfie_turn. Response 202
 
 ### GET /capture/v1/status
 
-`{"status": "processing | completed", "redirect_url": null}`. The end user is
+`{"status": "created | in_progress | processing | completed | expired", "redirect_url": null}`. The end user is
 never shown the decision or the reasons; that goes to the customer's server.
 
 ## 3. Embedding
@@ -239,4 +239,4 @@ body `{"id": "evt_...", "type": "session.completed | session.reviewed",
 
 Header `IDV-Signature: t=<unix seconds>,v1=<hex>` where `v1` is
 HMAC-SHA256 of `"<t>.<raw body>"` keyed with the webhook secret. Reject when
-`t` is more than five minutes old. Delivery is retried three times.
+`t` is more than five minutes old. Delivery is attempted up to three times.

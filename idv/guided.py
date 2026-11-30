@@ -70,6 +70,18 @@ def _contains(haystacks: list[str], needle: str, *, fold: bool) -> bool:
     return False
 
 
+def _word_present(name: str, words: set[str]) -> bool:
+    """A printed word equals the name, or is the name behind a short label.
+
+    Cards print labels such as LN and FN hard against the value, so OCR often
+    returns LNTHOMAS. A plain substring test would also find ANN in JOANNA.
+    """
+    return any(
+        word == name or (word.endswith(name) and len(word) - len(name) <= 2)
+        for word in words
+    )
+
+
 def _date_forms(mmddyyyy: str) -> list[str]:
     if not re.fullmatch(r"\d{8}", mmddyyyy):
         return []
@@ -97,9 +109,9 @@ def confirm_on_front(texts: list[str], barcode_fields: dict[str, str]) -> dict[s
     names = [barcode_fields.get("last_name") or "", barcode_fields.get("first_name") or ""]
     names = [name for name in names if len(_squash(name)) >= 3]
     if names:
-        letters = [re.sub(r"[^A-Z]", "", text.upper()) for text in texts]
+        words = {word for text in texts for word in re.findall(r"[A-Z]+", text.upper())}
         found["full_name"] = all(
-            any(re.sub(r"[^A-Z]", "", name.upper()) in text for text in letters)
+            all(_word_present(part, words) for part in re.findall(r"[A-Z]+", name.upper()))
             for name in names
         )
     return found

@@ -128,7 +128,7 @@ def process_session(store: Store, settings: Settings, session_id: str,
     fields = (result["document"] or {}).get("fields") or {}
     name = " ".join(filter(None, (fields.get("first_name"), fields.get("last_name")))) or None
     number = fields.get("document_number")
-    store.update_session(
+    stored = store.complete_processing(
         session_id,
         status="completed",
         decision=decision,
@@ -143,7 +143,8 @@ def process_session(store: Store, settings: Settings, session_id: str,
         warn_count=sum(1 for item in checks if item["status"] == "warn"),
         face_similarity=(result["face"] or {}).get("similarity"),
     )
-    store.add_event(session_id, "session.completed", {"decision": decision})
+    if stored:  # a session redacted mid-run keeps nothing from this result
+        store.add_event(session_id, "session.completed", {"decision": decision})
     return result
 
 

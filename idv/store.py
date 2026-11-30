@@ -183,6 +183,34 @@ class Store:
                 (*encoded.values(), session_id),
             )
 
+    def update_step(self, session_id: str, kind: str, step: dict[str, Any]) -> None:
+        """Replace one capture step without disturbing the others.
+
+        Uploads for different steps can arrive at the same time, so the
+        read-modify-write happens inside one transaction.
+        """
+        with self._tx() as db:
+            row = db.execute("SELECT steps, status FROM sessions WHERE id = ?",
+                             (session_id,)).fetchone()
+            if row is None:
+                return
+            steps = json.loads(row["steps"])
+            steps[kind] = step
+            status = "in_progress" if row["status"] == "created" else row["status"]
+            db.execute("UPDATE sessions SET steps = ?, status = ? WHERE id = ?",
+                       (json.dumps(steps), status, session_id))
+
+    def complete_processing(self, session_id: str, **fields: Any) -> bool:
+        """Store a pipeline result, unless the session was redacted meanwhile."""
+        encoded = {key: json.dumps(value) if key == "result" else value
+                   for key, value in fields.items()}
+        assignments = ", ".join(f"{key} = ?" for key in encoded)
+        with self._tx() as db:
+            cursor = db.execute(
+                f"UPDATE sessions SET {assignments} WHERE id = ? AND status != 'redacted'",
+                (*encoded.values(), session_id))
+            return cursor.rowcount == 1
+
     def claim_for_processing(self, session_id: str) -> bool:
         """Move a session to ``processing`` exactly once."""
         with self._tx() as db:
