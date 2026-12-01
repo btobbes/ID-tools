@@ -6,6 +6,10 @@ capture flow that customers embed in an iframe, a server-side verification
 pipeline, a signed result delivered to the customer's backend, and an admin
 portal where a person reviews what the machine could not settle.
 
+The [framework table in the README](../README.md#the-framework) lists the
+eleven functions of an ID verification system, the code for each and how far
+each has got. This page is the detail behind it.
+
 ## Run it
 
 ```bash

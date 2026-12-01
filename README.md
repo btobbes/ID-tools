@@ -26,10 +26,45 @@ front-end files are listed by folder).
 | You want to | Read |
 | --- | --- |
 | Understand what the project is and where everything lives | this file |
+| See the eleven functions of an ID verification system, the code for each and how far each has got | [The framework](#the-framework) below |
 | Run the verification service, see what each check does, see the test results | [docs/IDV.md](docs/IDV.md) |
 | Integrate with the service (endpoints, iframe events, result object, webhooks) | [docs/API.md](docs/API.md) |
 | Use the barcode library or its command line on its own | [docs/LIBRARY.md](docs/LIBRARY.md) |
 | Change the code (rules that must not be broken, fixtures, test commands) | [AGENTS.md](AGENTS.md) |
+
+## The framework
+
+An ID verification system has eleven jobs. This table is the frame for the
+whole project: what each job has to cope with, where its code lives, and how
+far this repository has got. "Built" means it runs and has tests. It does not
+mean it has been proven on real users; the last column says what the evidence
+is.
+
+| # | Function | Must perform well on | Code | Where it stands |
+| --- | --- | --- | --- | --- |
+| 1 | Capture: an iframe that collects the card photos and selfies | Many phones and browsers, with retake prompts for bad photos | [idv/static/capture/](idv/static/capture/), [idv/static/embed.js](idv/static/embed.js), [idv/quality.py](idv/quality.py), upload endpoints in [idv/app.py](idv/app.py) | Built. The upload fallback was run end to end in a real browser. The live camera path has only had a mocked run and has not been tried on real iOS or Android phones |
+| 2 | Front OCR: read the printed fields off the front | Poor images: glare, blur, tilt, worn laminate | [aamva_pdf417/front_ocr.py](aamva_pdf417/front_ocr.py), [aamva_pdf417/ocr_engine.py](aamva_pdf417/ocr_engine.py), [idv/guided.py](idv/guided.py), [idv/plausible.py](idv/plausible.py) | Built. Reads 209 of 210 clean synthetic fronts well enough to approve. Not tested on poor images at all |
+| 3 | Barcode and MRZ reading: decode the PDF417 and any machine readable zone on the back | Distorted, blurred and partly hidden barcodes | [aamva_pdf417/barcode.py](aamva_pdf417/barcode.py), [idv/mrz.py](idv/mrz.py) | Built. Generated back photos decode 100% at clean, mild and moderate distortion and 0% at heavy blur and glare, with no wrong reads. MRZ reading has unit tests and no real enhanced licence to try |
+| 4 | Validity checks: is the encoded data well formed for the standard and the state | Every AAMVA version and every state's formats | [idv/aamva_rules.py](idv/aamva_rules.py), [aamva_pdf417/aamva.py](aamva_pdf417/aamva.py), [aamva_pdf417/iin.py](aamva_pdf417/iin.py), [idv/license_formats.py](idv/license_formats.py), `_document` in [idv/pipeline.py](idv/pipeline.py) | Built for the barcode data: AAMVA versions 01 to 10 each have a table (11 and 12 use the version 10 table), plus licence number shapes per state, expiry and age. US only; the one international standard covered is ICAO 9303 for the MRZ. The printed layout rules of the [AAMVA card design standard](https://www.aamva.org/assets/best-practices,-guides,-standards,-manuals,-whitepapers/aamva-dl-id-card-design-standard-(2020)) are not checked (see 6) |
+| 5 | Cross-checks: do the front, the barcode and the MRZ describe the same person and document | OCR slips that must not read as fraud, and edits that must | [aamva_pdf417/comparison.py](aamva_pdf417/comparison.py), `_consistency` and `_mrz` in [idv/pipeline.py](idv/pipeline.py) | Built. This is the check that catches altered cards today: all 210 synthetic fronts with replaced text were declined |
+| 6 | Document authenticity: is this a real card of that state's design, unaltered, and physically present | Fonts, layout, security features, reprinted fields, screens and photocopies | none | Not built. A consistent forgery, a field reprinted in another font and a photo of a card on a screen all pass |
+| 7 | Face comparison: selfie against the portrait on the card | Low light, small laminated portraits, old photos | [idv/face.py](idv/face.py), `_face` in [idv/pipeline.py](idv/pipeline.py) | Built. On the Labeled Faces in the Wild benchmark, 0.07% of different-person pairs match and 1.5% of same-person pairs fall short. No low-light test and no real selfie-and-licence pairs |
+| 8 | Liveness: is a live person in front of the camera | Printed photos, replayed video, deepfakes, injected camera feeds | head-turn challenge in [idv/static/capture/capture.js](idv/static/capture/capture.js), `_liveness` in [idv/pipeline.py](idv/pipeline.py), head-turn measurement in [idv/face.py](idv/face.py) | Basic. A randomised head turn stops a printed photo. It does not stop video replay, deepfakes or an injected feed, and it is not certified to ISO 30107-3 |
+| 9 | Database verification: did the government issue this ID | As many states and countries as possible | none | Not built. For US licences this is AAMVA's DLDV service, which needs AAMVA approval or a reseller |
+| 10 | Risk signals beyond the one document | Repeat submissions, velocity, device and network signals, watchlists | `document_key` and the `duplicate_document` check in [idv/pipeline.py](idv/pipeline.py) | Only the duplicate-document check is built |
+| 11 | Decision, review and delivery: turn checks into a result, send the unsure ones to a person, tell the customer | Decisions a reviewer can trace to named checks | `decide` in [idv/pipeline.py](idv/pipeline.py), [idv/static/admin/](idv/static/admin/), [idv/app.py](idv/app.py), [idv/webhooks.py](idv/webhooks.py), [idv/store.py](idv/store.py) | Built as a single-process demo: fixed rules, an admin portal with one password, signed webhooks |
+
+Two things cut across all eleven. Privacy and compliance (consent text,
+retention and deletion, biometric data rules) is handled in
+[idv/app.py](idv/app.py) and [idv/config.py](idv/config.py) with defaults
+described in [docs/IDV.md](docs/IDV.md#privacy-and-compliance-defaults); it
+has had no legal review. Measurement is
+[examples/evaluate_examples.py](examples/evaluate_examples.py), which
+produces every number quoted here.
+
+The gaps that matter most, in order: nothing has been tested on real phone
+photos of real cards (functions 1, 2, 3 and 7), and functions 6 and 9 do not
+exist, so a careful forgery with a consistent barcode is approved.
 
 ## What it does
 
