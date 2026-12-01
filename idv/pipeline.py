@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from dataclasses import asdict
 from datetime import date, datetime
@@ -366,6 +367,29 @@ def _consistency(store: Store, session_id: str, report: AamvaReport, ocr,
     return rows
 
 
+# States that issue enhanced driver's licenses, which carry an MRZ on the back.
+ENHANCED_LICENSE_STATES = frozenset({"MI", "MN", "NY", "VT", "WA"})
+
+
+def _issuer_state(report: AamvaReport | None) -> str | None:
+    issuer = report.snapshot.issuer if report and report.snapshot else None
+    return (issuer.abbreviation or None) if issuer else None
+
+
+def _mrz_expected(state: str) -> bool:
+    """Whether to look for an MRZ on a card the barcode says ``state`` issued.
+
+    ``IDV_MRZ_STATES`` replaces the built-in list: state codes separated by
+    commas, or ``all`` to search every card.
+    """
+    configured = os.environ.get("IDV_MRZ_STATES", "").strip().upper()
+    if configured == "ALL":
+        return True
+    states = ({code.strip() for code in configured.split(",") if code.strip()}
+              if configured else ENHANCED_LICENSE_STATES)
+    return state.upper() in states
+
+
 def _mrz(store: Store, session_id: str, report: AamvaReport | None,
          checks: list[dict[str, Any]]) -> dict[str, Any]:
     empty = {"present": False, "format": None, "fields": {}, "check_digits_valid": None}
@@ -373,6 +397,15 @@ def _mrz(store: Store, session_id: str, report: AamvaReport | None,
     try:
         from idv.mrz import read_mrz
     except ImportError:
+        return empty
+    state = _issuer_state(report)
+    if state and not _mrz_expected(state):
+        # The search is 16 OCR runs over the back, most of a verification's
+        # time, and it can only find something on an enhanced licence.
+        checks.append(check("mrz_read", "barcode", "skipped", "Machine readable zone",
+                            f"Not searched: {state} does not issue enhanced licenses, "
+                            "the only ones that carry an MRZ.",
+                            data={"searched": False, "issuer_state": state}))
         return empty
     found = read_mrz(path) if path else None
     if found is None:

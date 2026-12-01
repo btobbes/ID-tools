@@ -65,7 +65,7 @@ impact `review` goes to the queue, otherwise the session is approved.
 | capture | `capture_source` | Flags photos chosen from files instead of taken live | review for selfies |
 | barcode | `barcode_read` | Decodes the PDF417 on the back | review |
 | barcode | `barcode_issuer` | Looks up the IIN on AAMVA's issuer list | review |
-| barcode | `mrz_read` | Reads a TD1/TD2/TD3 machine readable zone and verifies its check digits. Only enhanced licenses carry one | review |
+| barcode | `mrz_read` | Reads a TD1/TD2/TD3 machine readable zone and verifies its check digits. Only enhanced licenses carry one, so the search runs only when the barcode names a state that issues them (Michigan, Minnesota, New York, Vermont, Washington) or the issuer is not known | review |
 | aamva | `aamva_structure` | Header, separators, subfile designators, version | review on fail |
 | aamva | `aamva_elements` | Mandatory elements for the encoded AAMVA version, and each element's format | review on fail |
 | aamva | `aamva_logic` | Date order, under-18/19/21 dates against the date of birth, country and jurisdiction consistency | review on fail |
@@ -351,6 +351,7 @@ Read these before putting real users through it.
 | `IDV_SESSION_TTL_HOURS` | 24 | Lifetime of a session link |
 | `IDV_DEMO` | 1 | Set to 0 to disable `/demo` |
 | `IDV_OCR_ENGINE` | `auto` | `rapidocr`, `tesseract`, or `auto` (RapidOCR when installed) |
+| `IDV_MRZ_STATES` | `MI,MN,NY,VT,WA` | States whose cards are searched for an MRZ; `all` searches every card (about 3 seconds more per verification) |
 | `IDV_OCR_THREADS` | all cores | ONNX Runtime threads per process for OCR; set it low when running several workers |
 
 ## Layout

@@ -281,3 +281,56 @@ def test_lookalike_licence_number_is_a_match(monkeypatch):
     assert rows["license_number"]["status"] == "match"
     assert rows["license_number"]["method"] == "lookalike"
     assert match["status"] == "pass"
+
+
+# -- MRZ search gate -------------------------------------------------------------
+
+
+def run_mrz(monkeypatch, state, configured=None):
+    """Run the MRZ step for a card from ``state``; return (searched, check)."""
+    from types import SimpleNamespace
+
+    import idv.mrz
+
+    calls = []
+    monkeypatch.setattr(idv.mrz, "read_mrz", lambda path, today=None: calls.append(path))
+    if configured is None:
+        monkeypatch.delenv("IDV_MRZ_STATES", raising=False)
+    else:
+        monkeypatch.setenv("IDV_MRZ_STATES", configured)
+    report = None
+    if state is not None:
+        issuer = SimpleNamespace(abbreviation=state) if state != "unknown" else None
+        report = SimpleNamespace(snapshot=SimpleNamespace(issuer=issuer))
+    store = SimpleNamespace(image_path=lambda _sid, _kind: "back.png")
+    checks: list[dict] = []
+    out = pipeline._mrz(store, "sid", report, checks)
+    assert out["present"] is False
+    assert [c["id"] for c in checks] == ["mrz_read"]
+    assert checks[0]["status"] == "skipped"
+    return bool(calls), checks[0]
+
+
+@pytest.mark.parametrize("state", ["SD", "CA", "AZ", "TX"])
+def test_mrz_is_not_searched_for_states_without_enhanced_licences(monkeypatch, state):
+    searched, row = run_mrz(monkeypatch, state)
+    assert not searched
+    assert row["data"] == {"searched": False, "issuer_state": state}
+    assert state in row["detail"]
+
+
+@pytest.mark.parametrize("state", ["MI", "MN", "NY", "VT", "WA"])
+def test_mrz_is_searched_for_enhanced_licence_states(monkeypatch, state):
+    assert run_mrz(monkeypatch, state)[0]
+
+
+@pytest.mark.parametrize("state", [None, "unknown"])
+def test_mrz_is_searched_when_the_issuer_is_not_known(monkeypatch, state):
+    # No barcode, or a barcode from an issuer we cannot name: nothing rules an MRZ out.
+    assert run_mrz(monkeypatch, state)[0]
+
+
+def test_mrz_states_setting_replaces_the_list(monkeypatch):
+    assert run_mrz(monkeypatch, "CA", configured="all")[0]
+    assert run_mrz(monkeypatch, "OH", configured="oh, wa")[0]
+    assert not run_mrz(monkeypatch, "NY", configured="OH,WA")[0]
