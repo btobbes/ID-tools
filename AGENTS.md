@@ -1,8 +1,10 @@
 # Working in this repo
 
-This file is for an agent editing ID-tools. Read it before changing code.
+This file is for an agent editing ID-tools. Read `README.md` first for what the project is and the map of every file, then this file before changing code.
 
-The project generates PDF417 images from AAMVA DL/ID payloads, decodes those images, and reads the payload header and data elements. The processing steps live in `aamva_pdf417/library.py`. Create, verify, and structured read are implemented. Extraction saves a caller-selected crop; insertion is implemented only for synthetic/demo images. Do not add unrelated ID features.
+The repository has two parts. `aamva_pdf417/` is a library: it generates PDF417 images from AAMVA DL/ID payloads, decodes those images, reads the payload header and data elements, reads the front of a card with OCR and compares the two. `idv/` is an identity-verification service built on it (see "The `idv/` service" at the end). The library's processing steps live in `aamva_pdf417/library.py`. Create, verify, and structured read are implemented. Extraction saves a caller-selected crop; insertion is implemented only for synthetic/demo images.
+
+Keep the documents in step with the code. `README.md` also carries the framework table (the eleven functions of an ID verification system, the code for each, and where each stands): when a change adds a function, moves its code or produces a new measurement, update that row in the same change. `README.md` carries the repository map: when you add, move or delete a tracked file, update the map in the same change. `docs/LIBRARY.md` describes the library and its command line, `docs/IDV.md` the service and its measured results, `docs/API.md` the HTTP contract.
 
 A matching round trip means the PNG still holds the same string. It says nothing about whether a physical card is genuine. The 2026 card design standard describes an ECDSA signature stored in a SIG element. There is no code here to create or check one. Leave it that way unless the task is explicitly about that signature, and even then do not invent a private key or a fake jurisdiction signature.
 
@@ -12,25 +14,28 @@ A matching round trip means the PNG still holds the same string. It says nothing
 - `aamva_pdf417/barcode.py` encodes PDF417 images and decodes symbols from images, photos, or PDF pages.
 - `aamva_pdf417/aamva.py` parses and builds payload strings.
 - `aamva_pdf417/comparison.py` compares front fields to decoded barcode elements and reports format warnings.
-- `aamva_pdf417/front_ocr.py` runs local Tesseract OCR on front-side images.
+- `aamva_pdf417/front_ocr.py` reads labelled fields off front-side images with local OCR.
+- `aamva_pdf417/ocr_engine.py` picks the OCR engine (`IDV_OCR_ENGINE`: `rapidocr`, `tesseract` or `auto`) and turns RapidOCR's text boxes into the word table the field extraction expects.
 - `aamva_pdf417/document.py` renders PDF pages to images locally with pymupdf (`render_pdf_pages`).
 - `aamva_pdf417/iin.py` maps issuer identification numbers to jurisdictions.
 - `aamva_pdf417/sample_data.py` holds the byte-exact fixture from the original script.
 - `aamva_pdf417/__main__.py` is the command line.
 - `tests/` is pytest.
-- `requirements.txt` pins the versions the tests ran against.
-- `README.md` is the short human overview.
+- `requirements.txt` pins the versions the tests ran against. `requirements-ocr.txt` holds RapidOCR, installed with `pip install --no-deps -r requirements-ocr.txt` so it cannot replace the pinned `opencv-python` with the headless build.
+- `README.md` is the entry point: what the project is, intended use, and the repository map.
+- `docs/` holds the detailed references (`LIBRARY.md`, `IDV.md`, `API.md`).
 
 Import `aamva_pdf417.aamva` when you only need the parser. Importing `aamva_pdf417.barcode` or `aamva_pdf417.library` loads OpenCV through `pdf417decoder` and ZXing-C++. The package `__init__` does not import those modules.
 
 ## Setup and commands
 
-Python 3.12 is the version this was tested on. From the repository root:
+The project was developed on Python 3.12; the tests currently run on 3.14. From the repository root:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+pip install --no-deps -r requirements-ocr.txt
 pytest
 python -m aamva_pdf417 roundtrip
 python -m aamva_pdf417 inspect
@@ -41,8 +46,7 @@ python -m aamva_pdf417 compare --front front.jpg --back back.jpg
 python -m aamva_pdf417 inspect --input payload.txt --strict
 ```
 
-The `compare` command also requires the Tesseract executable. On Debian or
-Ubuntu, install it with `sudo apt-get install tesseract-ocr`.
+Front OCR uses RapidOCR when it is installed (PP-OCR models inside the wheel, run locally through ONNX Runtime). Without it the code falls back to Tesseract, which needs the system executable (`sudo apt-get install tesseract-ocr` on Debian or Ubuntu). MRZ reading in `idv/mrz.py` always uses Tesseract.
 
 `python -m aamva_pdf417` works from the repo root because that directory is on `sys.path`. `pytest` adds it too, via `pyproject.toml`. There is no editable install.
 
@@ -78,12 +82,11 @@ Use `comparison.inspect_barcode_payload` when a comparison report needs to recov
 ## Comparing front and back
 
 `python -m aamva_pdf417 compare --front front.jpg --back back.jpg` runs local
-Tesseract OCR on the front, decodes the PDF417 barcode on the back, and emits a
+OCR on the front, decodes the PDF417 barcode on the back, and emits a
 JSON field-by-field comparison with OCR confidence and format warnings. A
 single photo containing both sides can be passed for both arguments. Either
 argument may be a PDF; its pages are rendered locally with pymupdf and each
-page is tried. Tesseract requires the Python package in `requirements.txt` and
-the system executable (`tesseract-ocr` on Debian/Ubuntu). Comparison statuses
+page is tried. Comparison statuses
 are `match`, `mismatch`, `partial_match`, `low_confidence`, and `unavailable`;
 confidence below 40 is flagged for review. This command (and
 `comparison.compare_front_fields`) normalizes values such as sex, height, and
@@ -95,7 +98,7 @@ narrowly recognized older, non-standard header for comparison, but never
 rewrites or relaxes `parse_payload`. Treat OCR and matches as review aids only:
 they are not an authenticity verdict. The project does not validate document
 signatures or determine whether a physical card is genuine.
-Front OCR reads each field several times (the whole picture, crops, a sharpened view, and a smoothed smaller view) and takes the value read most often. A date that is not a real calendar date loses to one that is. A field whose passes disagreed is listed in `FrontOcrResult.contested`; `compare_front_fields` reports a mismatch on a contested field as `low_confidence`, never as `mismatch` and never as `match`. Do not turn a contested mismatch into a match, and do not drop the extra passes to save time.
+Front OCR reads each field several times (the whole picture, a sharpened view, and a smoothed smaller view; with Tesseract also crops) and takes the value read most often. The field extraction in `_extract_fields` is shared by both engines: a change made for one engine's output must be rerun on the paired sets with the other. A date that is not a real calendar date loses to one that is. A field whose passes disagreed is listed in `FrontOcrResult.contested`; `compare_front_fields` reports a mismatch on a contested field as `low_confidence`, never as `mismatch` and never as `match`. Do not turn a contested mismatch into a match, and do not drop the extra passes to save time.
 
 ## Barcode API
 
@@ -206,3 +209,17 @@ The scan runs only when no designator produced a subfile. An in-range designator
 Run `pytest` from the repo root before you stop. Barcode tests and `exercise_functions` call the real encoder and decoder. Parser tests do not. Structured read is implemented, extraction requires a crop box, and synthetic image insertion is implemented. Keep tests aligned with these behaviors.
 
 If you change a warning string, update `tests/test_aamva.py` and the list in this file together. If you change encode defaults, the barcode tests have to pass with the new values. If a library upgrade changes decoded text, pin the old version back or show the byte difference. Do not loosen an equality check to hide it.
+
+## The `idv/` service
+
+`idv/` is a separate package: an ID-verification service (FastAPI, SQLite) that uses `aamva_pdf417` for decoding, parsing and front OCR. The rules above about `aamva_pdf417` still hold: do not weaken `parse_payload`, `decode_barcode` or the comparison statuses to make an `idv` check pass. Read `docs/IDV.md` and `docs/API.md` before changing it.
+
+- `docs/API.md` is the contract between the backend, the capture app in `idv/static/capture/`, and the admin portal in `idv/static/admin/`. Change the contract and both sides together.
+- Every check in `idv/pipeline.py` carries an `impact` of `decline`, `review` or `none`, and `decide` is mechanical. Change a decision by changing a check's impact, never by special-casing `decide`.
+- `idv/guided.py` may only confirm a field. It must never turn a labelled `mismatch` into a match.
+- The front-end files use no framework, no build step and no external requests, and never put API data into `innerHTML`. The data comes from OCR of images an attacker controls.
+- Face features are never stored. Do not add a column or file for them.
+- The model files in `idv/models/` are gitignored and pinned by SHA-256 in `idv/face.py`. Fetch them with `python -m idv fetch-models`.
+- `idv/plausible.py` may only demote a doubtful read to unread or partial. It must never produce a match, and a plausible different value must stay a mismatch.
+- Run `pytest` and, if the decision rules changed, `python examples/evaluate_examples.py paired <state dir>` on every paired set plus `specimens`; put the new numbers in `docs/IDV.md`. Rules shaped by a set's failures need a set they have not seen before the numbers mean anything.
+- Do not claim a check proves a card genuine. The limits section of `docs/IDV.md` is part of the product description; keep it current.

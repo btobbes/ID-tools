@@ -369,7 +369,7 @@ def test_front_ocr_extracts_fields_from_grouped_tesseract_output(tmp_path, monke
         lambda image, config, output_type: data,
     )
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert result.fields["license_number"] == "D23789314"
     assert result.fields["full_name"] == "ANTONIO ANGEL GUTIERREZ SANCHEZ"
@@ -410,7 +410,7 @@ def test_front_ocr_selects_front_half_of_wide_two_side_scan(tmp_path, monkeypatc
 
     monkeypatch.setattr(front_ocr.pytesseract, "image_to_data", tesseract_data)
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert result.fields["full_name"] == "JANE SMITH"
     assert result.fields["license_number"] == "A1234567"
@@ -466,7 +466,7 @@ def test_front_ocr_uses_top_card_region_for_vertical_two_side_photo(
 
     monkeypatch.setattr(front_ocr.pytesseract, "image_to_data", tesseract_data)
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert psm_11_seen is True
     assert result.fields["license_number"] == "A12345678"
@@ -558,3 +558,11 @@ def test_field_vote_prefers_majority_and_real_dates():
         [({"issue_date": "01/15/2905"}, {"issue_date": 80.0})]
     )
     assert contested == ("issue_date",)
+
+
+def test_impossible_separated_date_does_not_crash():
+    from aamva_pdf417.comparison import _normalize_date
+
+    assert _normalize_date("49/12/2020") == "49122020"
+    assert _normalize_date("2020-13-40") == "20201340"
+    assert _normalize_date("31.02.2020") == "31022020"

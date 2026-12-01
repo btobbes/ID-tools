@@ -8,3 +8,6 @@ dist/
 build/
 *.png
 .DS_Store
+
+idv_data/
+idv/models/*.onnx
