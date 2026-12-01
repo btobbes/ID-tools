@@ -19,6 +19,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from aamva_pdf417 import ocr_engine
+
 # Characters Tesseract swaps on card fonts, folded to one representative.
 _FOLD = str.maketrans({
     "O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "|": "1", "!": "1",
@@ -30,11 +32,25 @@ _TARGET_LONG_EDGE = 1800
 def front_text_views(image_path: str | Path) -> list[str]:
     """OCR the whole front a few ways and return the raw text of each pass."""
     try:
-        import pytesseract
-    except ImportError:
+        engine = ocr_engine.resolve()
+    except ocr_engine.OcrEngineError:
         return []
     image = cv2.imread(str(image_path))
     if image is None:
+        return []
+    if engine == "rapidocr":
+        # The darkest channel turns coloured ink dark, as below.
+        darkest = cv2.cvtColor(image.min(axis=2).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+        texts = []
+        for view in (image, darkest):
+            try:
+                texts.append(ocr_engine.boxes_to_text(ocr_engine.read_boxes(view)))
+            except Exception:  # noqa: BLE001 - a failed pass only loses a confirmation
+                continue
+        return texts
+    try:
+        import pytesseract
+    except ImportError:
         return []
     scale = _TARGET_LONG_EDGE / max(image.shape[:2])
     if scale > 1.05 or scale < 0.6:

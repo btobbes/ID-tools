@@ -1,0 +1,8 @@
+# The front OCR engine. Install after requirements.txt, without dependencies:
+#
+#   pip install --no-deps -r requirements-ocr.txt
+#
+# rapidocr declares opencv-python-headless, which overwrites the pinned
+# opencv-python that the barcode and face code run on. Its other dependencies
+# are pinned in requirements.txt. The PP-OCR models are inside the wheel.
+rapidocr==3.10.0

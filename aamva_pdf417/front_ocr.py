@@ -1,4 +1,9 @@
-"""Local OCR helpers for printed fields on the front of an ID."""
+"""Local OCR helpers for printed fields on the front of an ID.
+
+The picture is read by the engine ``aamva_pdf417.ocr_engine`` selects
+(RapidOCR when installed, else Tesseract); the field extraction below is the
+same for both.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +15,8 @@ from tempfile import TemporaryDirectory
 from datetime import date
 
 from PIL import Image, ImageFilter, ImageOps
+
+from aamva_pdf417 import ocr_engine
 
 try:
     import pytesseract
@@ -51,9 +58,34 @@ class _OcrLine:
     top: int
 
 
-def read_front_details(image_path: str | Path) -> FrontOcrResult:
-    """Read likely front-side fields locally with Tesseract OCR."""
-    if pytesseract is None:
+def _image_to_data(engine: str, region: Image.Image, psm: int) -> dict[str, list[object]]:
+    """One OCR pass over a region, as Tesseract's word table."""
+    if engine == "rapidocr":
+        return ocr_engine.boxes_to_data(ocr_engine.read_boxes(region))
+    return pytesseract.image_to_data(
+        region,
+        config=f"--oem 3 --psm {psm}",
+        output_type=Output.DICT,
+    )
+
+
+def _ocr_failure(path: Path, exc: Exception) -> OcrError:
+    if type(exc).__name__ == "TesseractNotFoundError":
+        return OcrError("front OCR requires the Tesseract executable; install tesseract-ocr")
+    return OcrError(f"failed to OCR {path}: {exc}")
+
+
+def read_front_details(image_path: str | Path, *, engine: str | None = None) -> FrontOcrResult:
+    """Read likely front-side fields locally.
+
+    ``engine`` is ``rapidocr`` or ``tesseract``; left out, ``IDV_OCR_ENGINE``
+    decides, and by default RapidOCR is used when it is installed.
+    """
+    try:
+        engine = ocr_engine.resolve(engine)
+    except ocr_engine.OcrEngineError as exc:
+        raise OcrError(str(exc)) from exc
+    if engine == "tesseract" and pytesseract is None:
         raise OcrError(
             "front OCR requires pytesseract; install project requirements"
         ) from _IMPORT_ERROR
@@ -70,7 +102,7 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
             candidates: list[FrontOcrResult] = []
             for page in pages:
                 try:
-                    candidates.append(read_front_details(page))
+                    candidates.append(read_front_details(page, engine=engine))
                 except OcrError:
                     continue
             if not candidates:
@@ -97,7 +129,9 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
                     image.crop((0, 0, midpoint, image.height)),
                     image.crop((midpoint, 0, image.width, image.height)),
                 ]
-            else:
+            elif engine == "tesseract":
+                # Crops help Tesseract's page segmentation. RapidOCR finds
+                # each run of text itself, so it reads the whole picture.
                 regions.extend(
                     [
                         image.crop(
@@ -133,21 +167,13 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
                 regions[1:1] = _enhanced_views(image)
             candidates = []
             for region in regions:
-                data = pytesseract.image_to_data(
-                    region,
-                    config="--oem 3 --psm 6",
-                    output_type=Output.DICT,
-                )
+                data = _image_to_data(engine, region, 6)
                 lines = _group_lines(data)
                 fields, confidences = _extract_fields(lines)
                 candidates.append((region, data, fields, confidences, lines))
-            if image.height / image.width > 1.3:
+            if engine == "tesseract" and image.height / image.width > 1.3:
                 region = regions[-1]
-                data = pytesseract.image_to_data(
-                    region,
-                    config="--oem 3 --psm 11",
-                    output_type=Output.DICT,
-                )
+                data = _image_to_data(engine, region, 11)
                 lines = _group_lines(data)
                 fields, confidences = _extract_fields(lines)
                 candidates.append((region, data, fields, confidences, lines))
@@ -156,36 +182,24 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
                 key=lambda result: _front_field_score(result[2], result[3]),
             )
             if "date_of_birth" not in fields:
-                date_result = _read_dob_from_label_region(region, data)
+                date_result = _read_dob_from_label_region(region, data, engine)
                 if date_result is not None:
                     fields["date_of_birth"], confidences["date_of_birth"] = date_result
-    except pytesseract.TesseractNotFoundError as exc:
-        raise OcrError(
-            "front OCR requires the Tesseract executable; install tesseract-ocr"
-        ) from exc
     except Exception as exc:
-        raise OcrError(f"failed to OCR {path}: {exc}") from exc
+        raise _ocr_failure(path, exc) from exc
 
     required = ("full_name", "license_number", "date_of_birth", "expiration_date")
-    if not all(field in fields for field in required):
+    if engine == "tesseract" and not all(field in fields for field in required):
         try:
-            fallback = pytesseract.image_to_data(
-                region,
-                config="--oem 3 --psm 11",
-                output_type=Output.DICT,
-            )
+            fallback = _image_to_data(engine, region, 11)
             fallback_lines = _group_lines(fallback)
             fallback_fields, fallback_confidences = _extract_fields(fallback_lines)
             for key, value in fallback_fields.items():
                 if key not in fields:
                     fields[key] = value
                     confidences[key] = fallback_confidences[key]
-        except pytesseract.TesseractNotFoundError as exc:
-            raise OcrError(
-                "front OCR requires the Tesseract executable; install tesseract-ocr"
-            ) from exc
         except Exception as exc:
-            raise OcrError(f"failed to OCR {path}: {exc}") from exc
+            raise _ocr_failure(path, exc) from exc
     missing = [field for field in required if field not in fields]
     warnings = []
     if missing:
@@ -196,6 +210,10 @@ def read_front_details(image_path: str | Path) -> FrontOcrResult:
         if candidate_fields is not fields
     ]
     fields, confidences, contested = _vote_on_fields(readings)
+    # A pass that found only one half of a name leaves its working key behind.
+    for key in [key for key in fields if key.startswith("_")]:
+        fields.pop(key)
+        confidences.pop(key, None)
     missing = [field for field in required if field not in fields]
     warnings = []
     if missing:
@@ -369,6 +387,7 @@ def _front_field_score(
 def _read_dob_from_label_region(
     image: Image.Image,
     data: dict[str, list[object]],
+    engine: str = "tesseract",
 ) -> tuple[str, float] | None:
     for index, value in enumerate(data["text"]):
         if not re.fullmatch(r"(?:3)?DOB|BIRTH", str(value).strip(), re.IGNORECASE):
@@ -389,11 +408,7 @@ def _read_dob_from_label_region(
             (crop.width * 2, crop.height * 2),
             Image.Resampling.LANCZOS,
         )
-        date_data = pytesseract.image_to_data(
-            crop,
-            config="--oem 3 --psm 6",
-            output_type=Output.DICT,
-        )
+        date_data = _image_to_data(engine, crop, 6)
         candidates: list[tuple[str, float]] = []
         for token, confidence in zip(date_data["text"], date_data["conf"]):
             match = _DATE.search(str(token))
@@ -497,7 +512,10 @@ def _extract_fields(lines: list[_OcrLine]) -> tuple[dict[str, str], dict[str, fl
             re.IGNORECASE,
         )
         if "date_of_birth" not in fields and dob_label:
-            match = _DATE.search(text)
+            # The value follows its label. A row can hold another date first
+            # ("4a ISS 08/04/2024 3 DOB 04/24/1999"); only when nothing
+            # follows the label is an earlier date on the row taken.
+            match = _DATE.search(text, dob_label.end()) or _DATE.search(text)
             if match:
                 add("date_of_birth", match.group(0), line.confidence)
         elif "date_of_birth" not in fields:

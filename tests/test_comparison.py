@@ -369,7 +369,7 @@ def test_front_ocr_extracts_fields_from_grouped_tesseract_output(tmp_path, monke
         lambda image, config, output_type: data,
     )
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert result.fields["license_number"] == "D23789314"
     assert result.fields["full_name"] == "ANTONIO ANGEL GUTIERREZ SANCHEZ"
@@ -410,7 +410,7 @@ def test_front_ocr_selects_front_half_of_wide_two_side_scan(tmp_path, monkeypatc
 
     monkeypatch.setattr(front_ocr.pytesseract, "image_to_data", tesseract_data)
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert result.fields["full_name"] == "JANE SMITH"
     assert result.fields["license_number"] == "A1234567"
@@ -466,7 +466,7 @@ def test_front_ocr_uses_top_card_region_for_vertical_two_side_photo(
 
     monkeypatch.setattr(front_ocr.pytesseract, "image_to_data", tesseract_data)
 
-    result = front_ocr.read_front_details(image_path)
+    result = front_ocr.read_front_details(image_path, engine="tesseract")
 
     assert psm_11_seen is True
     assert result.fields["license_number"] == "A12345678"

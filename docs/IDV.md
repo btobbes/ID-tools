@@ -11,7 +11,8 @@ portal where a person reviews what the machine could not settle.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-brew install tesseract            # or: sudo apt-get install tesseract-ocr
+pip install --no-deps -r requirements-ocr.txt   # the OCR engine; the file says why --no-deps
+brew install tesseract            # optional: MRZ reading and the fallback OCR engine
 python -m idv fetch-models        # 39 MB, OpenCV Zoo YuNet + SFace, SHA-256 pinned
 python -m idv serve --port 8000
 ```
@@ -102,7 +103,14 @@ formed. It does not mean the card is genuine: the format is public.
 
 ### Front against barcode
 
-Two readers run on the front. The first is the labelled-field OCR from
+The front is read by RapidOCR (PP-OCR detection and recognition models run
+locally through ONNX Runtime; the models are inside the `rapidocr` wheel, so
+nothing is downloaded and no image leaves the machine). Tesseract is the
+fallback when `rapidocr` is not installed, and `IDV_OCR_ENGINE` forces
+either one. `aamva_pdf417/ocr_engine.py` makes the choice and groups
+RapidOCR's text boxes into printed rows.
+
+Two readers run on that text. The first is the labelled-field OCR from
 `aamva_pdf417.front_ocr`. The second, `idv/guided.py`, takes each value from
 the barcode and looks for it anywhere in the front's OCR text, tolerating
 common character confusions. The second can only confirm a field the first
@@ -154,31 +162,55 @@ declined by the document checks alone.
 
 | Set | Genuine front | Front with seven text fields replaced |
 | --- | --- | --- |
+| California, 50 cards | 50 / 0 / 0 | 0 / 0 / 50 |
+| Arizona, 60 cards | 60 / 0 / 0 | 0 / 0 / 60 |
+| Arizona, 60 other cards | 59 / 1 / 0 | 0 / 0 / 60 |
+| South Dakota, 40 cards (held out) | 40 / 0 / 0 | 0 / 0 / 40 |
+
+The same sets with Tesseract as the OCR engine, everything else equal:
+
+| Set | Genuine front | Front with seven text fields replaced |
+| --- | --- | --- |
 | California, 50 cards | 45 / 5 / 0 | 0 / 3 / 47 |
 | Arizona, 60 cards | 59 / 1 / 0 | 0 / 38 / 22 |
-| Arizona, 60 other cards (held out) | 57 / 3 / 0 | 0 / 41 / 19 |
-| South Dakota, 40 cards (held out) | 0 / 39 / 1 | 0 / 28 / 12 |
+| Arizona, 60 other cards | 57 / 3 / 0 | 0 / 41 / 19 |
+| South Dakota, 40 cards | 0 / 39 / 1 | 0 / 28 / 12 |
 
-The rules were shaped by failures on the first two sets, so only the two
-held-out rows say anything about unseen cards. Before this round of fixes
-the same held-out sets gave 39 / 20 / 1 genuine on Arizona and 0 / 31 / 9 on
-South Dakota. No text-replaced front was approved in any set, before or
-after.
+With Tesseract, South Dakota was the layout it could not read: the name was
+unreadable on 37 of 40 fronts, so every genuine card went to a person and
+most altered fronts landed in review as "could not confirm". With RapidOCR
+every key field on all 40 genuine fronts matches the barcode, and every
+altered front has enough readable disagreements to decline.
 
-Read the South Dakota row plainly: on a layout Tesseract reads badly, every
-genuine card goes to a human. The name was unreadable on 37 of 40 fronts.
-The check is safe there and not useful for straight-through approval.
+How far to trust these rows. The South Dakota result came from the first
+run after the engine swap, before anything was adjusted, so it is a fair
+reading of an unseen layout. That first run on the second Arizona set
+exposed a bug in the field extraction (on a row holding two dates, the birth
+date was taken from the first date on the row and not the one after its
+label). It was fixed, so the Arizona and California rows are after-the-fix
+numbers and not unseen-data numbers. All four sets come from one generator
+with clean, level, evenly lit images. A phone photo of a real card is a
+harder input and has not been tested.
 
-Arizona prints seven replaced fields in a different font that the OCR mostly
-fails to read, so most altered fronts land in review as "could not confirm"
-and not in decline. That is deliberate (see "Front against barcode").
+No text-replaced front was approved in any set with either engine.
 
-The other IDNet tamper types, on the 60 held-out Arizona cards: a swapped or
-morphed portrait leaves the text intact, so the document checks approve it
-(57 and 53 of 60) and only the selfie match can catch it; one field redrawn
-with the same value is approved 39 of 41 times, correctly as far as the data
-goes; one field pasted in from another card is approved 37 of 48 times,
-because the pasted field is often one the comparison does not read.
+The other IDNet tamper types, on the 60 second-set Arizona cards and the 40
+South Dakota cards:
+
+| Tamper | Arizona | South Dakota | Why |
+| --- | --- | --- | --- |
+| Portrait morphed with another face | 59 / 1 / 0 | 40 / 0 / 0 | the text is untouched; only the selfie match can object, and a morph can match both people |
+| Portrait replaced | 60 / 0 / 0 | 39 / 1 / 0 | the text is untouched; the selfie match is the check for this |
+| Portrait replaced and text replaced | 0 / 0 / 60 | 0 / 0 / 40 | declined on the text |
+| One field reprinted with the same value in another font | 40 / 1 / 0 | 25 / 0 / 0 | the data still agrees with the barcode; catching it needs a font check, which does not exist |
+| One field overprinted with a shifted copy of itself | 37 / 11 / 0 | 22 / 9 / 0 | reviewed when the smeared field becomes unreadable, approved when it stays legible |
+
+An earlier version of this page described the last two rows as a field
+"pasted in from another card". That was wrong. The dataset's annotations show
+the reprinted value is identical to the original in every case (102 of 102
+across the three sets), and the "crop and replace" edit smears a field in
+place. Neither changes what the card says, so a comparison of printed data
+against encoded data has nothing to find. They are image-forensics cases.
 
 Generated back photos decode at 100% for the clean, mild and moderate
 captures and 0% for the hard one (heavy blur and glare) in every set, with
@@ -189,13 +221,19 @@ no wrong reads.
 Eleven specimen cards with fronts from DMV barcode calibration sheets
 (Nebraska 2021 and 2026, Florida, Georgia 2012 and a 2019 brochure, Virginia
 x6), AAMVA versions 06 to 11, plus South Carolina's version 01 barcode with
-no front. Six are consistent front to back: four approved, two in review
-(one unreadable name on a small image, one specimen licence number that is
-not a Nebraska shape), none declined. Before this round two of the six were
-declined on junk OCR reads. Two sheets pair a front with another person's
-barcode (Virginia's commercial licence, Georgia's brochure): both declined.
-Three carry small differences (a misspelt city, a different expiry year, a
-different ZIP+4): one declined, one in review, one approved (ZIP+4 only).
+no front. Six are consistent front to back: five approved, one in review (a
+specimen licence number that is not a Nebraska shape), none declined. With
+Tesseract it was four approved and two in review. Two sheets pair a front
+with another person's barcode (Virginia's commercial licence, Georgia's
+brochure): both declined. Three carry small differences: Florida's front
+shows a different expiry and issue year from its barcode (declined), one
+Virginia card has a misspelt city (review), one differs only in ZIP+4
+(approved).
+
+Virginia's under-21 card is portrait format with a line of text printed up
+its side. That one tall text box first pulled every row beside it into a
+single line and produced two false date mismatches; sideways text is now
+kept in a row of its own.
 
 ### Barcode payloads
 
@@ -264,13 +302,15 @@ Read these before putting real users through it.
   consistent barcode passes the document checks.
 - **No issuer lookup.** Nothing asks the DMV whether the license exists.
   That is AAMVA's DLDV service, which needs AAMVA approval or a reseller.
-- **Front OCR is Tesseract, and it decides how much goes to review.** On
-  layouts it reads well, 90% or more of genuine cards pass the front check.
-  On South Dakota's it read no card well enough. Nothing has been tested on
-  a real phone photo of a real card. A stronger OCR engine is the single
-  change most likely to cut review volume.
-- **Single-field edits mostly pass.** Changing one field the comparison does
-  not read (class, restrictions, a descriptor) is not caught.
+- **Front OCR has only seen clean images.** RapidOCR reads every synthetic
+  and specimen card here well enough that almost nothing goes to review for
+  OCR reasons. Those images are flat, sharp and evenly lit. Glare, blur,
+  tilt and worn laminate on real phone photos will leave fields unread, and
+  unread fields go to review. Measure the review rate on real captures
+  before quoting one.
+- **Edits that keep the data pass.** A field reprinted in another font, or a
+  field the comparison does not read (class, restrictions, endorsements),
+  is not caught. Nothing inspects fonts or pixels for tampering.
 - **The live camera path has only been tested by code review and a mocked
   run.** The upload fallback was exercised in a real browser end to end. The
   camera view, quality hints and head-turn countdown need a pass on real iOS
@@ -310,12 +350,15 @@ Read these before putting real users through it.
 | `IDV_RETENTION_DAYS` | 30 | Days before images and personal data are deleted |
 | `IDV_SESSION_TTL_HOURS` | 24 | Lifetime of a session link |
 | `IDV_DEMO` | 1 | Set to 0 to disable `/demo` |
+| `IDV_OCR_ENGINE` | `auto` | `rapidocr`, `tesseract`, or `auto` (RapidOCR when installed) |
+| `IDV_OCR_THREADS` | all cores | ONNX Runtime threads per process for OCR; set it low when running several workers |
 
 ## Layout
 
 - `idv/app.py`: HTTP API (server, capture and admin) and page routes
 - `idv/pipeline.py`: the checks and the decision
 - `idv/aamva_rules.py`: AAMVA standard validation
+- `aamva_pdf417/ocr_engine.py`: OCR engine choice and the RapidOCR adapter
 - `idv/guided.py`: barcode-guided reading of the front
 - `idv/plausible.py`: screens out front reads that cannot be a field value
 - `idv/face.py`: face detection, matching and the head-turn measurement

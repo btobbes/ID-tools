@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
 import random
 import shutil
 import sys
@@ -113,6 +114,8 @@ def document_checks(job: tuple[str, str, str, str | None]) -> dict:
 def _run(jobs: list[tuple], workers: int) -> list[dict]:
     if workers <= 1:
         return [document_checks(job) for job in jobs]
+    # Each worker loads its own OCR model; keep them from fighting over cores.
+    os.environ.setdefault("IDV_OCR_THREADS", "2")
     with ProcessPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(document_checks, jobs, chunksize=2))
 

@@ -101,6 +101,69 @@ def test_front_text_views_of_missing_file_is_empty(tmp_path):
     assert front_text_views(tmp_path / "missing.png") == []
 
 
+def _rapidocr_front(tmp_path, monkeypatch, fake_read_boxes):
+    from PIL import Image
+
+    from aamva_pdf417 import ocr_engine
+
+    monkeypatch.setenv("IDV_OCR_ENGINE", "rapidocr")
+    monkeypatch.setattr(ocr_engine, "rapidocr_available", lambda: True)
+    monkeypatch.setattr(ocr_engine, "read_boxes", fake_read_boxes)
+    path = tmp_path / "front.png"
+    Image.new("RGB", (400, 250), "white").save(path)
+    return path
+
+
+def _boxes():
+    from aamva_pdf417.ocr_engine import TextBox
+
+    return [
+        TextBox("DOB 08/29/1990", 0.9, 120, 80, 300, 100),
+        TextBox("DL", 0.9, 20, 20, 60, 40),
+        TextBox("D1234567", 0.9, 80, 22, 240, 42),
+    ]
+
+
+def test_front_text_views_rapidocr_returns_two_texts(tmp_path, monkeypatch):
+    views = []
+
+    def fake(view):
+        views.append(view.shape)
+        return _boxes()
+
+    path = _rapidocr_front(tmp_path, monkeypatch, fake)
+    texts = front_text_views(path)
+    assert texts == ["DL D1234567\nDOB 08/29/1990"] * 2
+    # The original picture and its darkest-channel view, both 3-channel.
+    assert views == [(250, 400, 3), (250, 400, 3)]
+    found = confirm_on_front(texts, FIELDS)
+    assert found["license_number"] is True
+    assert found["date_of_birth"] is True
+
+
+def test_front_text_views_rapidocr_skips_a_failed_pass(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(view):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("onnx session failed")
+        return _boxes()
+
+    path = _rapidocr_front(tmp_path, monkeypatch, fake)
+    assert front_text_views(path) == ["DL D1234567\nDOB 08/29/1990"]
+    assert len(calls) == 2
+
+
+def test_front_text_views_unknown_engine_is_empty(tmp_path, monkeypatch):
+    path = tmp_path / "front.png"
+    from PIL import Image
+
+    Image.new("RGB", (40, 20), "white").save(path)
+    monkeypatch.setenv("IDV_OCR_ENGINE", "nonsense")
+    assert front_text_views(path) == []
+
+
 def test_city_found_when_every_word_is_printed():
     assert confirm_on_front(["123 MAIN ST SAN JOSE CA"], {"city": "SAN JOSE"}) == {
         "city": True}

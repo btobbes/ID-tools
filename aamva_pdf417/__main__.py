@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     source.add_argument("--input", type=Path, help="read a payload file as ISO-8859-1")
     source.add_argument("--text", help="encode this text")
 
-    decode = subparsers.add_parser("decode", help="decode a PDF417 PNG")
+    decode = subparsers.add_parser("decode", help="decode a PDF417 from an image, photo or PDF")
     decode.add_argument("image", type=Path)
     decode.add_argument(
         "--raw",
