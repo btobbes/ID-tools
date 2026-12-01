@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 DOCUMENT_GROUPS = {"barcode", "aamva", "consistency", "document"}
 _state: dict = {}
+_DEFAULT_WORKERS = max(1, (os.cpu_count() or 4) * 3 // 4)
 
 
 def _fresh_store():
@@ -111,13 +112,36 @@ def document_checks(job: tuple[str, str, str, str | None]) -> dict:
     }
 
 
-def _run(jobs: list[tuple], workers: int) -> list[dict]:
+def _pool(workers: int) -> ProcessPoolExecutor:
+    """One pool for the whole run, so each worker loads the OCR model once."""
+    if "pool" not in _state:
+        # A worker is one busy core. More than one ONNX thread per worker
+        # costs more CPU for the same work once every core has a worker.
+        os.environ.setdefault("IDV_OCR_THREADS", "1")
+        _state["pool"] = ProcessPoolExecutor(max_workers=workers)
+    return _state["pool"]
+
+
+def _map(function, jobs: list, workers: int) -> list:
     if workers <= 1:
-        return [document_checks(job) for job in jobs]
-    # Each worker loads its own OCR model; keep them from fighting over cores.
-    os.environ.setdefault("IDV_OCR_THREADS", "2")
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(document_checks, jobs, chunksize=2))
+        return [function(job) for job in jobs]
+    return list(_pool(workers).map(function, jobs))
+
+
+def _run(jobs: list[tuple], workers: int) -> list[dict]:
+    return _map(document_checks, jobs, workers)
+
+
+def _decode_back(job: tuple[str, str]) -> str | None:
+    """"ok", "wrong" or None (not read) for one back photo against its payload."""
+    from aamva_pdf417.barcode import DecodeError, decode_barcode
+
+    image, payload = job
+    try:
+        text = decode_barcode(image)
+    except (DecodeError, FileNotFoundError):
+        return None
+    return "ok" if text == Path(payload).read_bytes().decode("iso-8859-1") else "wrong"
 
 
 def _tally(rows: list[dict]) -> str:
@@ -130,8 +154,6 @@ def _tally(rows: list[dict]) -> str:
 
 
 def paired(args: argparse.Namespace) -> None:
-    from aamva_pdf417.barcode import DecodeError, decode_barcode
-
     cards = sorted(path for path in args.dataset.iterdir()
                    if (path / "front_genuine.png").exists())
     if args.limit:
@@ -141,16 +163,10 @@ def paired(args: argparse.Namespace) -> None:
 
     print("\nBack photo decode rate")
     for name in ("back_clean.png", "back_mild.jpg", "back_moderate.jpg", "back_hard.jpg"):
-        ok = wrong = 0
-        for card in cards:
-            try:
-                text = decode_barcode(card / name)
-            except (DecodeError, FileNotFoundError):
-                continue
-            expected = (card / "payload.txt").read_bytes().decode("iso-8859-1")
-            ok += text == expected
-            wrong += text != expected
-        print(f"  {name:18s} read {ok}/{len(cards)}  read wrongly {wrong}")
+        results = _map(_decode_back, [(str(card / name), str(card / "payload.txt"))
+                                      for card in cards], args.workers)
+        print(f"  {name:18s} read {results.count('ok')}/{len(cards)}  "
+              f"read wrongly {results.count('wrong')}")
 
     variants = sorted({path.name for card in cards for path in card.glob("front_*.*")})
     for variant in variants:
@@ -367,7 +383,8 @@ def main() -> None:
         command.add_argument("--today", default="issue",
                              help="ISO date to judge expiry against, or 'issue' (default) "
                                   "for 30 days after each card's own issue date")
-        command.add_argument("--workers", type=int, default=6)
+        command.add_argument("--workers", type=int, default=_DEFAULT_WORKERS,
+                             help="worker processes (default: three quarters of the cores)")
         command.add_argument("--limit", type=int, default=0)
         command.set_defaults(handler=handler)
         if name == "faces":
