@@ -163,7 +163,16 @@ def _expiry_date(field: str, today: date) -> str | None:
     return parsed.isoformat() if parsed else None
 
 
+# OCR often reads the "<" filler at the end of the name field as "K". A
+# trailing run of filler-separated K's with three or more K's in it is filler:
+# a real name ends in a letter run, and an initial K is a single K.
+_TRAILING_K_FILLER = re.compile(r"(?:<+K+)+<*$")
+
+
 def _split_name(field: str) -> tuple[str, str]:
+    run = _TRAILING_K_FILLER.search(field)
+    if run and run.group().count("K") >= 3:
+        field = field[: run.start()]
     surname, _, given = field.partition("<<")
     return _clean_name(surname), _clean_name(given)
 
@@ -311,6 +320,25 @@ def find_mrz_lines(text: str) -> tuple[str, ...] | None:
             if any("<<" in line for line in fitted) and _FIRST_LINE.match(fitted[0]):
                 candidates.append((start, fitted))
     return max(candidates)[1] if candidates else None
+
+
+def mrz_from_texts(texts: Sequence[str], today: date | None = None) -> MrzResult | None:
+    """Parse an MRZ out of text another OCR engine already read.
+
+    Returns the first candidate whose check digits all pass, else ``None``:
+    a second engine is only trusted when its read is self-consistent.
+    """
+    for text in texts:
+        lines = find_mrz_lines(text)
+        if not lines:
+            continue
+        try:
+            result = parse_mrz(lines, today=today)
+        except MrzError:
+            continue
+        if result.valid:
+            return result
+    return None
 
 
 def _ocr_variants(image: Image.Image) -> Iterator[Image.Image]:

@@ -14,6 +14,7 @@ import os
 import re
 from dataclasses import asdict
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -119,7 +120,9 @@ def process_session(store: Store, settings: Settings, session_id: str,
         if report and report.snapshot and ocr:
             result["comparison"] = _consistency(store, session_id, report, ocr, checks)
         result["mrz"] = _mrz(store, session_id, report, checks)
-        result["document"] = _document(store, settings, session, report, ocr, checks, today)
+        _mrz_document(store, session_id, report, result["mrz"], checks)
+        result["document"] = _document(store, settings, session, report, ocr, checks, today,
+                                       mrz=result["mrz"])
         result["face"] = _face(store, settings, session, steps, checks)
     except Exception as exc:  # a broken check must not strand the session
         log.exception("pipeline failed for %s", session_id)
@@ -408,6 +411,13 @@ def _mrz(store: Store, session_id: str, report: AamvaReport | None,
                             data={"searched": False, "issuer_state": state}))
         return empty
     found = read_mrz(path) if path else None
+    if path and (found is None or not found.valid):
+        # Tesseract misses some MRZs or misreads a check digit; the page
+        # text from the second OCR engine is used only when its own read
+        # passes every check digit.
+        from idv.mrz import mrz_from_texts
+
+        found = mrz_from_texts(_page_text(path)) or found
     if found is None:
         checks.append(check("mrz_read", "barcode", "skipped", "Machine readable zone",
                             "No MRZ on this document. Only enhanced licenses carry one."))
@@ -448,6 +458,58 @@ def _mrz(store: Store, session_id: str, report: AamvaReport | None,
     return out
 
 
+def _page_text(path) -> list[str]:
+    """Whole-page OCR text, cached on the file's bytes: the MRZ fallback and the
+    printed-page check read the same image."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest not in _PAGE_TEXT:
+        if len(_PAGE_TEXT) > 64:
+            _PAGE_TEXT.clear()
+        _PAGE_TEXT[digest] = front_text_views(path)
+    return _PAGE_TEXT[digest]
+
+
+_PAGE_TEXT: dict[str, list[str]] = {}
+
+
+def _mrz_document(store: Store, session_id: str, report: AamvaReport | None,
+                  mrz: dict[str, Any], checks: list[dict[str, Any]]) -> None:
+    """Passports and non-US ID cards: the MRZ is the encoded record.
+
+    Such a document has no PDF417, so the failed barcode read is marked not
+    applicable (its impact goes, it is not special-cased in ``decide``), and
+    the printed page is checked against the MRZ instead.
+    """
+    from idv.mrz_document import check_printed, is_mrz_document
+
+    if report is not None or not is_mrz_document(mrz):
+        return
+    for item in checks:
+        if item["id"] == "barcode_read" and item["status"] == "fail":
+            item.update(status="skipped", impact="none",
+                        detail="Not applicable: this document's machine-readable data is "
+                               "its MRZ, which was read with valid check digits.")
+    texts: list[str] = []
+    seen: set[str] = set()
+    for kind in ("front", "back"):
+        path = store.image_path(session_id, kind)
+        if path is None or not Path(path).is_file():
+            continue
+        digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        texts += _page_text(path)
+    found = check_printed(mrz.get("fields") or {}, texts)
+    impact = "decline" if found.status == "fail" else "review"
+    checks.append(check("mrz_print_match", "consistency", found.status,
+                        "MRZ matches the printed page", found.detail,
+                        impact=impact, data=found.data))
+
+
 # -- document ----------------------------------------------------------------
 
 
@@ -463,9 +525,24 @@ def _parse_printed_date(value: str | None) -> date | None:
 
 def _document(store: Store, settings: Settings, session: dict[str, Any],
               report: AamvaReport | None, ocr, checks: list[dict[str, Any]],
-              today: date) -> dict[str, Any]:
+              today: date, mrz: dict[str, Any] | None = None) -> dict[str, Any]:
+    from idv.mrz_document import is_mrz_document
+
     if report and report.parsed and report.fields:
         fields, source = dict(report.fields), "barcode"
+    elif mrz and is_mrz_document(mrz):
+        encoded = mrz.get("fields") or {}
+        given = (encoded.get("given_names") or "").split()
+        fields = {
+            "first_name": given[0] if given else None,
+            "last_name": encoded.get("surname"),
+            "document_number": encoded.get("document_number"),
+            "date_of_birth": encoded.get("date_of_birth"),
+            "expiration_date": encoded.get("expiration_date"),
+            "issue_date": None, "sex": encoded.get("sex"),
+            "country": encoded.get("issuing_state"), "state": None,
+        }
+        source = "mrz"
     else:
         printed = ocr.fields if ocr else {}
         dates = {key: _parse_printed_date(printed.get(key))

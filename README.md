@@ -46,7 +46,7 @@ is.
 | 2 | Front OCR: read the printed fields off the front | Poor images: glare, blur, tilt, worn laminate | [aamva_pdf417/front_ocr.py](aamva_pdf417/front_ocr.py), [aamva_pdf417/ocr_engine.py](aamva_pdf417/ocr_engine.py), [idv/guided.py](idv/guided.py), [idv/plausible.py](idv/plausible.py) | Built. Reads 209 of 210 clean synthetic fronts well enough to approve. Not tested on poor images at all |
 | 3 | Barcode and MRZ reading: decode the PDF417 and any machine readable zone on the back | Distorted, blurred and partly hidden barcodes | [aamva_pdf417/barcode.py](aamva_pdf417/barcode.py), [idv/mrz.py](idv/mrz.py) | Built. Generated back photos decode 100% at clean, mild and moderate distortion and 0% at heavy blur and glare, with no wrong reads. MRZ reading has unit tests and no real enhanced licence to try |
 | 4 | Validity checks: is the encoded data well formed for the standard and the state | Every AAMVA version and every state's formats | [idv/aamva_rules.py](idv/aamva_rules.py), [aamva_pdf417/aamva.py](aamva_pdf417/aamva.py), [aamva_pdf417/iin.py](aamva_pdf417/iin.py), [idv/license_formats.py](idv/license_formats.py), `_document` in [idv/pipeline.py](idv/pipeline.py) | Built for the barcode data: AAMVA versions 01 to 10 each have a table (11 and 12 use the version 10 table), plus licence number shapes per state, expiry and age. US only; the one international standard covered is ICAO 9303 for the MRZ. The printed layout rules of the [AAMVA card design standard](https://www.aamva.org/assets/best-practices,-guides,-standards,-manuals,-whitepapers/aamva-dl-id-card-design-standard-(2020)) are not checked (see 6) |
-| 5 | Cross-checks: do the front, the barcode and the MRZ describe the same person and document | OCR slips that must not read as fraud, and edits that must | [aamva_pdf417/comparison.py](aamva_pdf417/comparison.py), `_consistency` and `_mrz` in [idv/pipeline.py](idv/pipeline.py) | Built. This is the check that catches altered cards today: all 210 synthetic fronts with replaced text were declined |
+| 5 | Cross-checks: do the front, the barcode and the MRZ describe the same person and document | OCR slips that must not read as fraud, and edits that must | [aamva_pdf417/comparison.py](aamva_pdf417/comparison.py), [idv/mrz_document.py](idv/mrz_document.py), `_consistency`, `_mrz` and `_mrz_document` in [idv/pipeline.py](idv/pipeline.py) | Built. This is the check that catches altered cards today: all 210 synthetic fronts with replaced text were declined. For passports and non-US ID cards the MRZ is checked against the printed page; on the IDV benchmark it caught the one edited birth date and confirmed 8 of 9 correct passports whose MRZ read cleanly ([docs/BENCHMARK_2026-12.md](docs/BENCHMARK_2026-12.md)) |
 | 6 | Document authenticity: is this a real card of that state's design, unaltered, and physically present | Fonts, layout, security features, reprinted fields, screens and photocopies | none | Not built. A consistent forgery, a field reprinted in another font and a photo of a card on a screen all pass |
 | 7 | Face comparison: selfie against the portrait on the card | Low light, small laminated portraits, old photos | [idv/face.py](idv/face.py), `_face` in [idv/pipeline.py](idv/pipeline.py) | Built. On the Labeled Faces in the Wild benchmark, 0.07% of different-person pairs match and 1.5% of same-person pairs fall short. No low-light test and no real selfie-and-licence pairs |
 | 8 | Liveness: is a live person in front of the camera | Printed photos, replayed video, deepfakes, injected camera feeds | head-turn challenge in [idv/static/capture/capture.js](idv/static/capture/capture.js), `_liveness` in [idv/pipeline.py](idv/pipeline.py), head-turn measurement in [idv/face.py](idv/face.py) | Basic. A randomised head turn stops a printed photo. It does not stop video replay, deepfakes or an injected feed, and it is not certified to ISO 30107-3 |
@@ -256,7 +256,8 @@ idv/                      the verification service
   plausible.py            discards front reads that cannot be a value of their field
   license_formats.py      licence number shapes per state
   face.py                 face detection, face match, head-turn measurement
-  mrz.py                  machine readable zone reading (enhanced licences)
+  mrz.py                  machine readable zone reading (enhanced licences, passports, ID cards)
+  mrz_document.py         passports and non-US ID cards: MRZ against the printed page
   quality.py              size, blur and exposure checks at upload; strips EXIF
   store.py                SQLite and image storage
   webhooks.py             signed webhook delivery and a verify function
@@ -269,11 +270,14 @@ idv/                      the verification service
 
 docs/
   IDV.md                  the service: running it, checks, measured results, limits, privacy
+  BENCHMARK_2026-12.md    IDV benchmark run: rubric scores before and after, Didit comparison
+  benchmark_runs/         raw output of examples/idv_benchmark.py for that run
   API.md                  the contract between customer server, capture app and admin portal
   LIBRARY.md              the library and its command line in detail
 
 examples/
   evaluate_examples.py    runs the checks over example IDs and prints the tallies
+  idv_benchmark.py        grades the checks against the IDV benchmark rubric
   seed_demo_sessions.py   fills a running server with sessions for the admin portal
   generate_california_demo.py   writes a clearly synthetic demo barcode and card graphic
 
@@ -285,7 +289,7 @@ tests/                    pytest suite
   test_idv_api.py, test_idv_pipeline.py, test_idv_webhooks.py
                           the service: HTTP API, checks and decisions, webhooks
   test_idv_aamva_rules.py, test_idv_guided.py, test_idv_plausible.py,
-  test_license_formats.py, test_mrz.py
+  test_license_formats.py, test_mrz.py, test_mrz_document.py
                           one file per service module
   idv_helpers.py          shared fixtures for the service tests
 ```
