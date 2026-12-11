@@ -10,7 +10,11 @@ look for patterns in the misses, improve the code, and run it again. The same
 Reproduce the repository numbers with
 `python examples/idv_benchmark.py <images> --protocol as_of_issue|today`.
 The images are not committed: they are specimen cards and passports with no
-reuse terms.
+reuse terms. The raw output of the final runs of that script is in
+`docs/benchmark_runs/` (sample names, outcomes and check ids only). The
+step-by-step test procedure is in the Google Doc "IDV Benchmark Test
+Procedures":
+https://docs.google.com/document/d/1nat7mK-DvZNStn7gI0Hj4RYslWVGFwg4RBobqVc1c6k/edit
 
 ## Rubric
 

@@ -271,6 +271,7 @@ idv/                      the verification service
 docs/
   IDV.md                  the service: running it, checks, measured results, limits, privacy
   BENCHMARK_2026-12.md    IDV benchmark run: rubric scores before and after, Didit comparison
+  benchmark_runs/         raw output of examples/idv_benchmark.py for that run
   API.md                  the contract between customer server, capture app and admin portal
   LIBRARY.md              the library and its command line in detail
 
