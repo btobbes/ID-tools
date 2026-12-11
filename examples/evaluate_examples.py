@@ -95,8 +95,10 @@ def document_checks(job: tuple[str, str, str, str | None]) -> dict:
     comparison = []
     if report and report.snapshot and ocr:
         comparison = pipeline._consistency(store, sid, report, ocr, checks)
-    pipeline._mrz(store, sid, report, checks)
-    pipeline._document(store, settings, store.get_session(sid), report, ocr, checks, today)
+    mrz = pipeline._mrz(store, sid, report, checks)
+    pipeline._mrz_document(store, sid, report, mrz, checks)
+    pipeline._document(store, settings, store.get_session(sid), report, ocr, checks, today,
+                       mrz=mrz)
     decision, reasons = pipeline.decide(checks)
     shutil.rmtree(root, ignore_errors=True)
     return {

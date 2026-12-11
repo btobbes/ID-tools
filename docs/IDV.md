@@ -67,14 +67,15 @@ impact `review` goes to the queue, otherwise the session is approved.
 | --- | --- | --- | --- |
 | capture | `capture_quality_*` | Size, sharpness and exposure of each photo, measured at upload so the user can retake | review |
 | capture | `capture_source` | Flags photos chosen from files instead of taken live | review for selfies |
-| barcode | `barcode_read` | Decodes the PDF417 on the back | review |
+| barcode | `barcode_read` | Decodes the PDF417 on the back. Marked not applicable (skipped) for a passport or non-US ID card whose MRZ was read with valid check digits, since those documents carry no PDF417 | review |
 | barcode | `barcode_issuer` | Looks up the IIN on AAMVA's issuer list | review |
-| barcode | `mrz_read` | Reads a TD1/TD2/TD3 machine readable zone and verifies its check digits. Only enhanced licenses carry one, so the search runs only when the barcode names a state that issues them (Michigan, Minnesota, New York, Vermont, Washington) or the issuer is not known | review |
+| barcode | `mrz_read` | Reads a TD1/TD2/TD3 machine readable zone and verifies its check digits. Among US licences only enhanced ones carry one, so the search runs only when the barcode names a state that issues them (Michigan, Minnesota, New York, Vermont, Washington), the issuer is not known, or no barcode was read (a passport or foreign ID card). Tesseract reads first; when it finds nothing or a check digit fails, the RapidOCR page text is tried, and its read is used only if every check digit passes | review |
 | aamva | `aamva_structure` | Header, separators, subfile designators, version | review on fail |
 | aamva | `aamva_elements` | Mandatory elements for the encoded AAMVA version, and each element's format | review on fail |
 | aamva | `aamva_logic` | Date order, under-18/19/21 dates against the date of birth, country and jurisdiction consistency | review on fail |
 | consistency | `front_barcode_match` | Compares what is printed on the front with what is encoded on the back | decline on two independent disagreements, review on one |
 | consistency | `mrz_barcode_match` | MRZ against barcode | decline |
+| consistency | `mrz_print_match` | Passports and non-US ID cards only (`idv/mrz_document.py`): looks for the MRZ date of birth and surname in the OCR text of the printed page, in the date layouts passports use. Fails when the MRZ birth date is not printed and the page shows a full date that is neither the expiry nor a plausible issue date (a whole number of years before the expiry, same day or the day after). Not finding a value is a warning, not a failure | decline on fail, review on warn |
 | document | `document_expiry` | Expiration date against today | decline |
 | document | `age` | Age, and an optional minimum (`IDV_MINIMUM_AGE`) | decline |
 | document | `document_number_format` | Number shape for the issuing state, and the name or birth-date encoding where a state uses one | review |
@@ -239,6 +240,19 @@ its side. That one tall text box first pulled every row beside it into a
 single line and produced two false date mismatches; sideways text is now
 kept in a row of its own.
 
+### IDV benchmark: specimen passports and licences
+
+26 specimen images from the shared IDV benchmark folder (US licences and ID
+cards, passports and two European ID cards), graded against its rubric:
+approved, unable to verify (review), suspicious (declined). Scored as of the
+printed issue date for expired samples: 4/26 before passports were verified
+from their MRZ, 13/26 after (3/26 and 10/26 as of today). Eight of the nine
+correct passports and ID cards whose MRZ read cleanly are approved, and the
+one edited birth date (France) is declined. One tampered passport (a swapped
+portrait) is now approved, because nothing compares portraits. Full results,
+the Didit comparison and the failure patterns are in
+[BENCHMARK_2026-12.md](BENCHMARK_2026-12.md).
+
 ### Barcode payloads
 
 122 distinct payloads from open-source parser test fixtures and the AAMVA
@@ -294,6 +308,11 @@ Read these before putting real users through it.
   thresholds hold on LFW and on a pasted-portrait proxy. There are still no
   real selfie-and-licence pairs in the test data. Collect some before
   trusting the automatic approval rate.
+- **A swapped portrait is not detected.** Nothing compares the main
+  portrait with the ghost image. A passport whose MRZ and printed page agree
+  is approved by the document checks even if its photo was replaced; only the
+  selfie face match stands in the way, and only when the fraudster is not the
+  person in the new photo.
 - **A morphed portrait is not detected.** A 50% blend of two faces on the
   card can match both people.
 - **Liveness is basic.** Commercial vendors certify presentation attack
